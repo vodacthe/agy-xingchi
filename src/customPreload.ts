@@ -1,0 +1,519 @@
+/** Streamlined XingchiAPI UI and model picker integration for Antigravity Desktop. Sandboxed: imports Electron only. */
+import { ipcRenderer } from 'electron';
+
+interface CustomModelEntry {
+  name: string;
+  displayName?: string;
+  description?: string;
+  provider: string;
+  apiKey: string;
+  apiUrl: string;
+  externalModelName: string;
+  apiFormat?: string;
+  enabled?: boolean;
+  nativeCatalogId?: string;
+  nativeModelId?: string;
+  nativePickerAvailable?: boolean;
+  nativeContextWindow?: number;
+  nativeMaxOutputTokens?: number;
+  nativeModelExperiments?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+interface BudgetQuota {
+  remaining: number;
+  limit?: number;
+  used?: number;
+  unit: 'USD';
+  source: 'budget' | 'balance';
+}
+
+interface ActionResult {
+  success: boolean;
+  error?: string;
+  message?: string;
+  count?: number;
+  status?: number;
+  quota?: BudgetQuota;
+}
+
+const storageAPI = {
+  getCustomModels: (): Promise<CustomModelEntry[]> => ipcRenderer.invoke('storage:get-custom-models'),
+  saveCustomModel: (model: CustomModelEntry): Promise<ActionResult> =>
+    ipcRenderer.invoke('storage:save-custom-model', model),
+  deleteCustomModel: (name: string): Promise<ActionResult> => ipcRenderer.invoke('storage:delete-custom-model', name),
+  syncXingchi: (input: { apiKey?: string }): Promise<ActionResult> => ipcRenderer.invoke('storage:sync-xingchi', input),
+  getModelQuota: (name?: string): Promise<ActionResult> => ipcRenderer.invoke('storage:get-model-quota', name),
+  testModelConnection: (model: Partial<CustomModelEntry>): Promise<ActionResult> =>
+    ipcRenderer.invoke('storage:test-model-connection', model),
+  testModelGeneration: (model: Partial<CustomModelEntry>): Promise<ActionResult> =>
+    ipcRenderer.invoke('storage:test-model-generation', model),
+};
+
+window.addEventListener('DOMContentLoaded', () => {
+  let renderVersion = 0;
+
+  const element = <K extends keyof HTMLElementTagNameMap>(
+    tag: K,
+    className = '',
+    text = '',
+  ): HTMLElementTagNameMap[K] => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text) node.textContent = text;
+    return node;
+  };
+
+  const setStatus = (target: HTMLElement, text: string, error = false): void => {
+    target.textContent = text;
+    target.className = `agy-status${error ? ' agy-error' : ''}`;
+  };
+
+  const statusNode = (): HTMLElement => {
+    const node = element('div', 'agy-status');
+    node.setAttribute('role', 'status');
+    node.setAttribute('aria-live', 'polite');
+    return node;
+  };
+
+  const formatBudgetSummary = (quota: BudgetQuota): string => {
+    const money = (amount: number) => `$${amount.toFixed(2)}`;
+    let summary = `${quota.source === 'budget' ? 'Budget' : 'Balance'} remaining: ${money(quota.remaining)} USD`;
+    if (quota.used !== undefined && quota.limit !== undefined) {
+      summary += ` · used ${money(quota.used)} / ${money(quota.limit)}`;
+    } else if (quota.limit !== undefined) {
+      summary += ` · budget ${money(quota.limit)}`;
+    } else if (quota.used !== undefined) {
+      summary += ` · used ${money(quota.used)}`;
+    }
+    return summary;
+  };
+
+  function actionButton(
+    label: string,
+    action: () => void | Promise<void>,
+    status?: HTMLElement,
+    primary = false,
+  ): HTMLButtonElement {
+    const node = element('button', `agy-btn${primary ? ' agy-primary' : ''}`, label);
+    node.type = 'button';
+    node.addEventListener('click', async () => {
+      if (node.disabled) return;
+      node.disabled = true;
+      try {
+        await action();
+      } catch (error) {
+        if (status) setStatus(status, error instanceof Error ? error.message : String(error), true);
+      } finally {
+        if (node.isConnected) node.disabled = false;
+      }
+    });
+    return node;
+  }
+
+  function installStyles(): void {
+    if (document.getElementById('agy-xingchi-styles')) return;
+    const style = document.createElement('style');
+    style.id = 'agy-xingchi-styles';
+    style.textContent = `
+      #agy-xingchi-section{margin-top:20px;padding:16px;border:1px solid rgba(128,128,128,.28);border-radius:10px}
+      #agy-xingchi-section *{box-sizing:border-box}
+      .agy-xc-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+      .agy-xc-keybar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+      .agy-xc-input{flex:1;min-width:220px;padding:7px 10px;border-radius:6px;border:1px solid rgba(128,128,128,.35);background:transparent;color:inherit}
+      .agy-btn{padding:6px 11px;border-radius:6px;border:1px solid rgba(128,128,128,.35);background:transparent;color:inherit;cursor:pointer;font-size:12px}
+      .agy-btn.agy-primary{background:#2563eb;border-color:#2563eb;color:#fff}
+      .agy-btn:disabled{opacity:.5;cursor:wait}
+      .agy-status{font-size:12px;opacity:.85;margin-top:6px;min-height:16px}
+      .agy-status.agy-error{color:#f87171;opacity:1}
+      .agy-xc-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-top:1px solid rgba(128,128,128,.18);flex-wrap:wrap}
+      .agy-xc-info{min-width:0;flex:1}
+      .agy-xc-title{font-weight:600;font-size:13px}
+      .agy-xc-meta{font-size:11px;opacity:.7}
+      .agy-xc-actions{display:flex;gap:6px;flex-wrap:wrap}
+      .agy-model-search-box{padding:6px 8px;border-bottom:1px solid rgba(128,128,128,.2)}
+      .agy-model-search-input{width:100%;padding:5px 8px;border-radius:5px;border:1px solid rgba(128,128,128,.35);background:transparent;color:inherit;font-size:12px}
+      .agy-model-no-results{padding:10px;font-size:12px;opacity:.7;text-align:center}
+    `;
+    document.head.append(style);
+  }
+
+  function findSettingsMount(): HTMLElement | undefined {
+    const headings = Array.from(document.querySelectorAll<HTMLElement>('h1, h2, h3, [role="heading"]'));
+    const heading = headings.find((node) => {
+      if (!node.textContent || !/\bModels?\s*&\s*Usage\b/i.test(node.textContent)) return false;
+      return !!node.closest('#settings, [data-testid="settings-view"], [role="dialog"], main');
+    });
+    return heading?.parentElement || undefined;
+  }
+
+  async function renderModels(): Promise<void> {
+    const list = document.getElementById('agy-xingchi-list');
+    const summary = document.getElementById('agy-xingchi-summary');
+    if (!list || !summary) return;
+    const version = ++renderVersion;
+    const models = await storageAPI.getCustomModels();
+    if (version !== renderVersion || !list.isConnected) return;
+
+    list.replaceChildren();
+    summary.textContent = models.length
+      ? `${models.length} Xingchi model${models.length === 1 ? '' : 's'} active`
+      : 'Paste your XingchiAPI key and click Save & Sync Models.';
+
+    for (const model of models) {
+      const row = element('div', 'agy-xc-row');
+      row.dataset.modelName = model.name;
+      const info = element('div', 'agy-xc-info');
+      info.append(
+        element('div', 'agy-xc-title', model.displayName || model.externalModelName || model.name),
+        element(
+          'div',
+          'agy-xc-meta',
+          `${model.externalModelName} · ${model.apiFormat || 'openai'}${model.enabled === false ? ' · Disabled' : ''}`,
+        ),
+      );
+      const rowStatus = statusNode();
+      info.append(rowStatus);
+
+      const actions = element('div', 'agy-xc-actions');
+      actions.append(
+        actionButton(
+          model.enabled === false ? 'Enable' : 'Disable',
+          async () => {
+            const res = await storageAPI.saveCustomModel({ ...model, enabled: model.enabled === false });
+            if (!res?.success) throw new Error(res?.error || 'Could not update model.');
+            customModelsCache.ts = 0;
+            await renderModels();
+          },
+          rowStatus,
+        ),
+        actionButton(
+          'Test',
+          async () => {
+            setStatus(rowStatus, 'Testing connection…');
+            const res = await storageAPI.testModelConnection({ name: model.name, externalModelName: model.externalModelName });
+            if (!res?.success) throw new Error(res?.error || 'Connection test failed.');
+            setStatus(rowStatus, res.message || 'Connection verified.');
+          },
+          rowStatus,
+        ),
+        actionButton(
+          'Test generation',
+          async () => {
+            setStatus(rowStatus, 'Running short generation test…');
+            const res = await storageAPI.testModelGeneration({ name: model.name, externalModelName: model.externalModelName });
+            if (!res?.success) throw new Error(res?.error || 'Generation test failed.');
+            setStatus(rowStatus, res.message || 'Generation succeeded.');
+          },
+          rowStatus,
+        ),
+        actionButton(
+          'Get quota',
+          async () => {
+            setStatus(rowStatus, 'Fetching budget…');
+            const res = await storageAPI.getModelQuota(model.name);
+            if (!res?.success) throw new Error(res?.error || 'Budget unavailable.');
+            if (!res.quota) throw new Error('No budget returned.');
+            setStatus(rowStatus, formatBudgetSummary(res.quota));
+          },
+          rowStatus,
+        ),
+        actionButton(
+          'Delete',
+          async () => {
+            const res = await storageAPI.deleteCustomModel(model.name);
+            if (!res?.success) throw new Error(res?.error || 'Could not delete model.');
+            customModelsCache.ts = 0;
+            await renderModels();
+          },
+          rowStatus,
+        ),
+      );
+      row.append(info, actions);
+      list.append(row);
+    }
+  }
+
+  function injectXingchiSection(): void {
+    const existing = document.getElementById('agy-xingchi-section');
+    const mount = findSettingsMount();
+    if (!mount) {
+      existing?.remove();
+      return;
+    }
+    if (existing) return;
+    installStyles();
+
+    const section = element('section');
+    section.id = 'agy-xingchi-section';
+    const status = statusNode();
+
+    const head = element('div', 'agy-xc-head');
+    const titleBox = element('div');
+    titleBox.append(element('strong', '', 'XingchiAPI (agy-xingchi)'));
+    const summary = element('div', 'agy-xc-meta');
+    summary.id = 'agy-xingchi-summary';
+    titleBox.append(summary);
+
+    const quotaBtn = actionButton(
+      'Refresh quota',
+      async () => {
+        setStatus(status, 'Fetching Xingchi budget…');
+        const res = await storageAPI.getModelQuota();
+        if (!res?.success) throw new Error(res?.error || 'Budget unavailable.');
+        if (!res.quota) throw new Error('No budget returned.');
+        setStatus(status, formatBudgetSummary(res.quota));
+      },
+      status,
+    );
+    head.append(titleBox, quotaBtn);
+
+    const keyBar = element('div', 'agy-xc-keybar');
+    const keyInput = element('input', 'agy-xc-input');
+    keyInput.id = 'agy-xingchi-key';
+    keyInput.type = 'password';
+    keyInput.autocomplete = 'off';
+    keyInput.placeholder = 'Enter XingchiAPI key (sk-...)';
+    keyInput.setAttribute('aria-label', 'XingchiAPI Key');
+
+    const syncBtn = actionButton(
+      'Save & Sync Models',
+      async () => {
+        const key = keyInput.value.trim();
+        setStatus(status, 'Syncing Xingchi models…');
+        const res = await storageAPI.syncXingchi(key ? { apiKey: key } : {});
+        if (!res?.success) throw new Error(res?.error || 'Sync failed.');
+        if (key) {
+          keyInput.value = '';
+          keyInput.placeholder = 'API key saved (enter new key to rotate)';
+        }
+        customModelsCache.ts = 0;
+        const msg = `Synced ${res.count || 0} model(s).${res.quota ? ' ' + formatBudgetSummary(res.quota) : ''}`;
+        setStatus(status, msg);
+        await renderModels();
+      },
+      status,
+      true,
+    );
+    keyBar.append(keyInput, syncBtn);
+
+    const list = element('div');
+    list.id = 'agy-xingchi-list';
+    section.append(head, keyBar, status, list);
+    mount.append(section);
+    void renderModels();
+  }
+
+  let pickerSearch: { menu: HTMLElement; update: () => void; cleanup: () => void } | undefined;
+  function pickerVisible(menu: HTMLElement): boolean {
+    if (!menu.isConnected) return false;
+    for (let node: HTMLElement | null = menu; node; node = node.parentElement) {
+      if (node.hidden || node.getAttribute('aria-hidden') === 'true' || node.getAttribute('data-state') === 'closed') {
+        return false;
+      }
+      const style = window.getComputedStyle(node);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+    }
+    return true;
+  }
+
+  function checkModelPickerSearch(): void {
+    if (pickerSearch) {
+      if (pickerVisible(pickerSearch.menu)) {
+        pickerSearch.update();
+        return;
+      }
+      pickerSearch.cleanup();
+      pickerSearch = undefined;
+    }
+    const menus = Array.from(document.querySelectorAll<HTMLElement>('[role="menu"], [role="listbox"]'));
+    const menu = menus.find((candidate) => {
+      if (
+        !pickerVisible(candidate) ||
+        candidate.closest('#agy-xingchi-section') ||
+        candidate.parentElement?.closest('[role="menu"], [role="listbox"]') ||
+        candidate.matches('[data-radix-menu-sub-content], [data-radix-dropdown-menu-sub-content]')
+      ) {
+        return false;
+      }
+      const leaves = Array.from(candidate.querySelectorAll<HTMLElement>('*')).filter((node) => !node.children.length);
+      const labels = leaves.map((node) => node.textContent?.trim() || '').filter(Boolean);
+      return labels.slice(0, 2).includes('Model') && labels.some((label) => /^View\s+Usage$/i.test(label));
+    });
+    if (!menu) return;
+    installStyles();
+    const box = element('div', 'agy-model-search-box');
+    const input = element('input', 'agy-model-search-input');
+    input.type = 'search';
+    input.placeholder = 'Search models…';
+    input.setAttribute('aria-label', 'Search models');
+    const empty = element('div', 'agy-model-no-results', 'No matching models');
+    empty.hidden = true;
+    box.append(input);
+    const header = Array.from(menu.querySelectorAll<HTMLElement>('*')).find(
+      (node) => !node.children.length && node.textContent?.trim() === 'Model',
+    );
+    (header || menu).insertAdjacentElement(header ? 'afterend' : 'afterbegin', box);
+    box.after(empty);
+    const displays = new Map<HTMLElement, { value: string; priority: string }>();
+    const items = () =>
+      Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"], [role="option"], button'))
+        .filter(
+          (node) =>
+            !node.parentElement?.closest('[role="menuitem"], [role="menuitemradio"], [role="option"]') &&
+            !node.closest('.agy-model-search-box') &&
+            !/^View\s+Usage/i.test(node.textContent?.trim() || ''),
+        );
+    const restore = (node: HTMLElement) => {
+      const old = displays.get(node);
+      if (!old) return;
+      if (old.value) node.style.setProperty('display', old.value, old.priority);
+      else node.style.removeProperty('display');
+      displays.delete(node);
+    };
+    const update = () => {
+      const query = input.value.trim().toLowerCase();
+      let matches = 0;
+      for (const node of items()) {
+        const matched = !query || (node.textContent || '').toLowerCase().includes(query);
+        if (matched) {
+          if (displays.has(node)) restore(node);
+          if (pickerVisible(node)) matches++;
+        } else if (!displays.has(node)) {
+          displays.set(node, {
+            value: node.style.getPropertyValue('display'),
+            priority: node.style.getPropertyPriority('display'),
+          });
+          node.style.setProperty('display', 'none', 'important');
+        }
+      }
+      const hidden = !query || matches > 0;
+      if (empty.hidden !== hidden) empty.hidden = hidden;
+    };
+    for (const evt of ['pointerdown', 'mousedown', 'click']) box.addEventListener(evt, (e) => e.stopPropagation());
+    input.addEventListener('input', update);
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !input.value) return;
+      event.stopPropagation();
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        input.value = '';
+        update();
+      } else if (event.key === 'Enter' || event.key === 'ArrowDown') {
+        event.preventDefault();
+        const first = items().find(
+          (node) => pickerVisible(node) && node.getAttribute('aria-disabled') !== 'true' && !(node as HTMLButtonElement).disabled,
+        );
+        if (event.key === 'Enter') first?.click();
+        else first?.focus();
+      }
+    });
+    pickerSearch = {
+      menu,
+      update,
+      cleanup: () => {
+        for (const node of displays.keys()) restore(node);
+        box.remove();
+        empty.remove();
+      },
+    };
+    setTimeout(() => {
+      if (box.isConnected && pickerVisible(menu)) input.focus();
+    }, 0);
+  }
+
+  injectXingchiSection();
+  if (document.body) {
+    checkModelPickerSearch();
+    let pending: ReturnType<typeof setTimeout> | undefined;
+    const observer = new MutationObserver(() => {
+      if (pending) clearTimeout(pending);
+      pending = setTimeout(() => {
+        pending = undefined;
+        injectXingchiSection();
+        checkModelPickerSearch();
+      }, 150);
+    });
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['hidden', 'aria-hidden', 'class', 'style', 'data-state'],
+    });
+    window.addEventListener(
+      'pagehide',
+      () => {
+        observer.disconnect();
+        if (pending) clearTimeout(pending);
+      },
+      { once: true },
+    );
+  }
+});
+
+// Model injection fallback via renderer fetch interception
+const customModelsCache: { models: CustomModelEntry[]; ts: number } = { models: [], ts: 0 };
+
+function isSafeToIntercept(url: string): boolean {
+  if (url.includes('exa.language_server_pb.')) return false;
+  if (url.includes('/LanguageServerService/')) return false;
+  return true;
+}
+
+function injectMissingCustomModels(parsed: Record<string, unknown>, customModels: CustomModelEntry[]): boolean {
+  const key = ['models', 'availableModels', 'available_models'].find((name) => parsed[name] !== undefined) || 'models';
+  const collection = parsed[key];
+  if (collection !== undefined && (!collection || typeof collection !== 'object' || Array.isArray(collection))) return false;
+  const modelsObj = (collection || {}) as Record<string, Record<string, unknown>>;
+  let changed = false;
+  for (const model of customModels) {
+    if (model.nativePickerAvailable === false || !model.nativeCatalogId || !model.nativeModelId) continue;
+    if (Object.prototype.hasOwnProperty.call(modelsObj, model.nativeCatalogId)) continue;
+    modelsObj[model.nativeCatalogId] = {
+      displayName: model.displayName || model.externalModelName || model.name,
+      recommended: true,
+      maxTokens: model.nativeContextWindow || 128000,
+      maxOutputTokens: model.nativeMaxOutputTokens || 16384,
+      supportsImages: model.supportsVision !== false,
+      supportsThinking: model.supportsThinking !== false,
+      model: model.nativeModelId,
+      apiProvider: 'API_PROVIDER_GOOGLE_GEMINI',
+      modelProvider: 'MODEL_PROVIDER_GOOGLE',
+      ...(model.nativeModelExperiments ? { modelExperiments: model.nativeModelExperiments } : {}),
+    };
+    changed = true;
+  }
+  if (changed) parsed[key] = modelsObj;
+  return changed;
+}
+
+const origFetch = window.fetch?.bind(window);
+if (origFetch) {
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const response = await origFetch(input, init);
+    const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+    if (!url || !isSafeToIntercept(url) || !url.includes('fetchAvailableModels')) return response;
+    if (response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() !== 'application/json') return response;
+    try {
+      const cloned = response.clone();
+      const parsed = (await cloned.json()) as Record<string, unknown>;
+      if (Date.now() - customModelsCache.ts > 3000) {
+        customModelsCache.models = (await storageAPI.getCustomModels()).filter((m) => m.enabled !== false);
+        customModelsCache.ts = Date.now();
+      }
+      if (injectMissingCustomModels(parsed, customModelsCache.models)) {
+        const headers = new Headers(response.headers);
+        headers.delete('content-length');
+        return new Response(JSON.stringify(parsed), {
+          status: response.status,
+          statusText: response.statusText,
+          headers,
+        });
+      }
+    } catch {
+      // Leave upstream response intact
+    }
+    return response;
+  };
+}
