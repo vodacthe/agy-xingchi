@@ -233,6 +233,7 @@ describe('Xingchi model picker grouping submenu', () => {
     const groupTrigger = dom.window.document.querySelector<HTMLButtonElement>('[data-testid="agy-xingchi-group-trigger"]')!;
     expect(groupTrigger).toBeTruthy();
     expect(groupTrigger.hidden).toBe(false);
+    expect(groupTrigger.querySelector('[data-testid="agy-xingchi-logo"]')).toBeTruthy();
     expect(groupTrigger.textContent).toContain('Xingchi');
     expect(groupTrigger.textContent).toContain('gpt-6.1-sol');
     expect(groupTrigger.textContent).toContain('✓');

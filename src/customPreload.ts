@@ -129,6 +129,52 @@ window.addEventListener('DOMContentLoaded', () => {
     return node;
   }
 
+  let logoGradSeq = 0;
+  function createXingchiLogo(size = 15): SVGSVGElement {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 100 100');
+    svg.setAttribute('width', String(size));
+    svg.setAttribute('height', String(size));
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('class', 'agy-xc-logo');
+    svg.dataset.testid = 'agy-xingchi-logo';
+    const gradId = `agy-xc-logo-grad-${++logoGradSeq}`;
+    const defs = document.createElementNS(ns, 'defs');
+    const grad = document.createElementNS(ns, 'linearGradient');
+    grad.setAttribute('id', gradId);
+    grad.setAttribute('x1', '15%');
+    grad.setAttribute('y1', '15%');
+    grad.setAttribute('x2', '85%');
+    grad.setAttribute('y2', '85%');
+    for (const [offset, color] of [
+      ['0%', '#6ef3b5'],
+      ['50%', '#36cff6'],
+      ['100%', '#3b82f6'],
+    ]) {
+      const stop = document.createElementNS(ns, 'stop');
+      stop.setAttribute('offset', offset);
+      stop.setAttribute('stop-color', color);
+      grad.append(stop);
+    }
+    defs.append(grad);
+    svg.append(defs);
+    for (const d of [
+      'M 75 35 L 64 21 L 36 21 L 21 40 L 57 64',
+      'M 25 65 L 36 79 L 64 79 L 79 60 L 43 36',
+    ]) {
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', d);
+      path.setAttribute('fill', 'none');
+      path.setAttribute('stroke', `url(#${gradId})`);
+      path.setAttribute('stroke-width', '9.5');
+      path.setAttribute('stroke-linecap', 'round');
+      path.setAttribute('stroke-linejoin', 'round');
+      svg.append(path);
+    }
+    return svg;
+  }
+
   function installStyles(): void {
     if (document.getElementById('agy-xingchi-styles')) return;
     const style = document.createElement('style');
@@ -157,6 +203,8 @@ window.addEventListener('DOMContentLoaded', () => {
       .agy-xc-group-trigger{display:flex;align-items:center;gap:6px;width:100%;padding:6px 8px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;font-size:13px;text-align:left;cursor:pointer;outline:none;user-select:none}
       .agy-xc-group-trigger:hover,.agy-xc-group-trigger:focus-visible,.agy-xc-group-trigger[data-open="true"]{background:rgba(128,128,128,.16)}
       .agy-xc-group-slot{width:16px;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center}
+      .agy-xc-logo{display:block;flex-shrink:0}
+      .agy-xc-title-row{display:inline-flex;align-items:center;gap:7px}
       .agy-xc-group-name{font-weight:500;flex-shrink:0}
       .agy-xc-group-current{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.65;font-size:12px}
       .agy-xc-group-check{flex-shrink:0;font-size:12px;opacity:.9}
@@ -314,7 +362,9 @@ window.addEventListener('DOMContentLoaded', () => {
 
     const head = element('div', 'agy-xc-head');
     const titleBox = element('div');
-    titleBox.append(element('strong', '', 'XingchiAPI (agy-xingchi)'));
+    const titleRow = element('div', 'agy-xc-title-row');
+    titleRow.append(createXingchiLogo(18), element('strong', '', 'XingchiAPI (agy-xingchi)'));
+    titleBox.append(titleRow);
     const summary = element('div', 'agy-xc-meta');
     summary.id = 'agy-xingchi-summary';
     titleBox.append(summary);
@@ -615,6 +665,7 @@ window.addEventListener('DOMContentLoaded', () => {
     trigger.setAttribute('aria-expanded', 'false');
     trigger.dataset.testid = 'agy-xingchi-group-trigger';
     const slotSpan = element('span', 'agy-xc-group-slot');
+    slotSpan.append(createXingchiLogo(15));
     const nameSpan = element('span', 'agy-xc-group-name', 'Xingchi');
     const currentSpan = element('span', 'agy-xc-group-current');
     const checkSpan = element('span', 'agy-xc-group-check', '✓');
