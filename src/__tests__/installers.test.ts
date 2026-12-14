@@ -172,4 +172,37 @@ describe('agy CLI env installer', () => {
     expect(fs.readFileSync(rc, 'utf8')).toBe('export PATH="$HOME/bin:$PATH"\n');
     expect(updateRcBlock('hello\n', null)).toBe('hello\n');
   });
+
+  it('clears legacy loopback Windows CLOUD_CODE_URL without touching non-loopback custom URLs', () => {
+    const writes: string[] = [];
+    const env: Record<string, string> = { CLOUD_CODE_URL: 'http://127.0.0.1:50999' };
+    const cleared = applyCliEnv({
+      platform: 'win32',
+      port: 50999,
+      getWinUserEnv: () => 'http://127.0.0.1:50999',
+      setWinUserEnv: (val) => writes.push(val),
+      env,
+    });
+    expect(cleared).toMatchObject({
+      configured: true,
+      endpoint: 'http://127.0.0.1:50999',
+      method: 'launcher',
+      clearedLegacyGlobalEnv: true,
+    });
+    expect(writes).toEqual(['']);
+    expect(env.CLOUD_CODE_URL).toBeUndefined();
+
+    const customWrites: string[] = [];
+    const customEnv: Record<string, string> = { CLOUD_CODE_URL: 'https://custom.example' };
+    const kept = applyCliEnv({
+      platform: 'win32',
+      port: 50999,
+      getWinUserEnv: () => 'https://custom.example',
+      setWinUserEnv: (val) => customWrites.push(val),
+      env: customEnv,
+    });
+    expect(kept).toMatchObject({ method: 'launcher', clearedLegacyGlobalEnv: false });
+    expect(customWrites).toEqual([]);
+    expect(customEnv.CLOUD_CODE_URL).toBe('https://custom.example');
+  });
 });

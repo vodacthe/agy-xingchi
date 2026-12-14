@@ -556,9 +556,9 @@ function proxyToGoogle(
       if (!res.destroyed && !res.writableEnded) forwardToGoogle(req, res, reqBody, nativeSubagent, origin);
     })
     .catch(() => {
-      if (res.destroyed || res.writableEnded) return;
-      res.writeHead(502, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: { message: 'Could not determine the native Cloud Code account route. Please retry.' } }));
+      if (!res.destroyed && !res.writableEnded) {
+        forwardToGoogle(req, res, reqBody, nativeSubagent, 'https://daily-cloudcode-pa.googleapis.com');
+      }
     })
     .finally(() => res.off('close', cancel));
 }

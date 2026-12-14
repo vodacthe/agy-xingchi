@@ -181,7 +181,11 @@ async function cmdInstall(argv) {
   if (targets.has('cli')) {
     try {
       results.cli = applyCliEnv({ port });
-      console.log(`[agy CLI] Configured CLOUD_CODE_URL=${results.cli.endpoint}`);
+      if (results.cli.method === 'launcher') {
+        console.log(`[agy CLI] Ready — run "agy-xingchi cli" (proxy: ${results.cli.endpoint})`);
+      } else {
+        console.log(`[agy CLI] Configured CLOUD_CODE_URL=${results.cli.endpoint}`);
+      }
     } catch (error) {
       results.cli = { error: error.message };
       console.warn(`[agy CLI] Failed: ${error.message}`);

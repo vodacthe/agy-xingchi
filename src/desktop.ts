@@ -8,6 +8,7 @@ let installed = false;
 export function install(getLanguageServerPort: () => number): void {
   if (installed) return;
   installed = true;
+  delete process.env.CLOUD_CODE_URL;
   setLanguageServerPortResolver(getLanguageServerPort);
   registerCustomModelHandlers();
 

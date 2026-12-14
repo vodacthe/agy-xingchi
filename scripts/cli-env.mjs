@@ -72,16 +72,34 @@ function winUserEnv(name, value = null) {
   return value;
 }
 
+const isLoopbackUrl = (value) =>
+  typeof value === 'string' && /^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/?$/i.test(value.trim());
+
 export function applyCliEnv(options = {}) {
   const platform = options.platform || process.platform;
   const endpoint = endpointForPort(options.port || 50999);
   const home = options.home || os.homedir();
   const env = options.env || process.env;
   if (platform === 'win32') {
+    const getter = options.getWinUserEnv || (() => winUserEnv('CLOUD_CODE_URL'));
     const setter = options.setWinUserEnv || ((val) => winUserEnv('CLOUD_CODE_URL', val));
-    setter(endpoint);
-    if (options.env !== null) env.CLOUD_CODE_URL = endpoint;
-    return { configured: true, endpoint, method: 'windows-user-env', agyPath: findAgyBinary(platform, env, home) };
+    const current = getter();
+    let cleared = false;
+    if (isLoopbackUrl(current)) {
+      setter('');
+      cleared = true;
+    }
+    if (options.env !== null && isLoopbackUrl(env.CLOUD_CODE_URL)) {
+      delete env.CLOUD_CODE_URL;
+    }
+    return {
+      configured: true,
+      endpoint,
+      method: 'launcher',
+      command: 'agy-xingchi cli',
+      clearedLegacyGlobalEnv: cleared,
+      agyPath: findAgyBinary(platform, env, home),
+    };
   }
   const targets = options.rcFiles || defaultRcFiles(home, env);
   for (const file of targets) {
@@ -98,9 +116,11 @@ export function restoreCliEnv(options = {}) {
   const home = options.home || os.homedir();
   const env = options.env || process.env;
   if (platform === 'win32') {
+    const getter = options.getWinUserEnv || (() => winUserEnv('CLOUD_CODE_URL'));
     const setter = options.setWinUserEnv || ((val) => winUserEnv('CLOUD_CODE_URL', val));
-    setter('');
-    delete env.CLOUD_CODE_URL;
+    const current = getter();
+    if (options.force || isLoopbackUrl(current)) setter('');
+    if (options.env !== null && (options.force || isLoopbackUrl(env.CLOUD_CODE_URL))) delete env.CLOUD_CODE_URL;
     return { configured: false, method: 'windows-user-env' };
   }
   const targets = options.rcFiles || defaultRcFiles(home, env);
@@ -121,7 +141,14 @@ export function statusCliEnv(options = {}) {
   if (platform === 'win32') {
     const getter = options.getWinUserEnv || (() => winUserEnv('CLOUD_CODE_URL'));
     const userVal = getter();
-    return { configured: Boolean(userVal || env.CLOUD_CODE_URL), endpoint: userVal || env.CLOUD_CODE_URL || null, agyPath };
+    return {
+      configured: true,
+      endpoint: endpointForPort(options.port || 50999),
+      method: 'launcher',
+      command: 'agy-xingchi cli',
+      agyPath,
+      ...(userVal ? { legacyGlobalEnv: userVal } : {}),
+    };
   }
   const targets = options.rcFiles || defaultRcFiles(home, env);
   for (const file of targets) {
