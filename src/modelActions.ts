@@ -5,6 +5,7 @@ import { getDiagnostics, clearDiagnostics, getRecentModelNames } from './diagnos
 import { allocateModelIdentities } from './modelIdentity';
 import { nativeCatalogCapabilities, nativeModelExperiments, type CustomModelConfig } from './proxy/modelUtils';
 import { getContextInformation } from './chatContext';
+import { getLastProxyError } from './proxy/customRequest';
 
 export function createModelActions(
   manager: ReturnType<typeof createModelManager>,
@@ -68,6 +69,21 @@ export function createModelActions(
     'storage:sync-xingchi': (input) => manager.syncXingchi((input || {}) as { apiKey?: string; models?: string[] }),
     'storage:add-xingchi-model': (input) =>
       manager.addXingchiModel(input as Parameters<typeof manager.addXingchiModel>[0]),
+    'storage:set-xingchi-effort': (input) => {
+      const req = (input || {}) as { effort?: string; name?: string };
+      const allowed = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+      if (!req.effort || !allowed.has(req.effort)) throw new Error('Invalid reasoning effort.');
+      const saved = manager.store.read();
+      let updated = 0;
+      for (const model of saved) {
+        if (model.provider !== 'xingchi') continue;
+        if (req.name && model.name !== req.name && model.displayName !== req.name && model.externalModelName !== req.name) continue;
+        manager.store.save({ ...model, reasoningEffort: req.effort as never });
+        updated++;
+      }
+      return { success: true, effort: req.effort, updated };
+    },
+    'storage:get-last-proxy-error': () => ({ success: true, error: getLastProxyError() }),
     'storage:get-model-quota': (name?: string) => manager.getModelQuota(typeof name === 'string' ? name : undefined),
     'storage:test-model-connection': manager.testModel,
     'storage:test-model-generation': manager.testGeneration,

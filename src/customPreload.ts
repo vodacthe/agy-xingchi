@@ -10,6 +10,7 @@ interface CustomModelEntry {
   apiUrl: string;
   externalModelName: string;
   apiFormat?: string;
+  reasoningEffort?: string;
   enabled?: boolean;
   nativeCatalogId?: string;
   nativeModelId?: string;
@@ -55,6 +56,12 @@ const storageAPI = {
     ipcRenderer.invoke('storage:test-model-connection', model),
   testModelGeneration: (model: Partial<CustomModelEntry>): Promise<ActionResult> =>
     ipcRenderer.invoke('storage:test-model-generation', model),
+  setXingchiEffort: (input: { effort: string; name?: string }): Promise<ActionResult & { effort?: string; updated?: number }> =>
+    ipcRenderer.invoke('storage:set-xingchi-effort', input),
+  getLastProxyError: (): Promise<{
+    success: boolean;
+    error?: { timestamp: number; model: string; displayName?: string; status: number; message: string } | null;
+  }> => ipcRenderer.invoke('storage:get-last-proxy-error'),
 };
 
 window.addEventListener('DOMContentLoaded', () => {
@@ -154,6 +161,12 @@ window.addEventListener('DOMContentLoaded', () => {
       .agy-xc-flyout-item{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:6px 10px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;font-size:13px;text-align:left;cursor:pointer;outline:none;user-select:none}
       .agy-xc-flyout-item:hover,.agy-xc-flyout-item:focus-visible{background:rgba(128,128,128,.16)}
       .agy-xc-flyout-label{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .agy-xc-effort-bar{display:flex;align-items:center;gap:4px;padding:5px 6px 6px;margin-bottom:3px;border-bottom:1px solid rgba(128,128,128,.22);flex-wrap:wrap}
+      .agy-xc-effort-label{font-size:11px;opacity:.65;margin-right:2px}
+      .agy-xc-effort-pill{padding:2px 6px;border-radius:5px;border:1px solid rgba(128,128,128,.32);background:transparent;color:inherit;font:inherit;font-size:11px;cursor:pointer;line-height:1.3}
+      .agy-xc-effort-pill:hover{background:rgba(128,128,128,.16)}
+      .agy-xc-effort-pill[aria-pressed="true"]{background:#2563eb;border-color:#2563eb;color:#fff}
+      .agy-xc-error-detail{margin-top:6px;padding:6px 8px;border-radius:6px;border:1px solid rgba(248,113,113,.35);background:rgba(248,113,113,.08);color:#fca5a5;font-size:12px;line-height:1.45;white-space:pre-wrap;word-break:break-word}
     `;
     document.head.append(style);
   }
@@ -196,7 +209,29 @@ window.addEventListener('DOMContentLoaded', () => {
       info.append(rowStatus);
 
       const actions = element('div', 'agy-xc-actions');
+      const rowEffort = element('select', 'agy-xc-select');
+      rowEffort.setAttribute('aria-label', `Reasoning effort for ${model.externalModelName}`);
+      for (const val of ['none', 'low', 'medium', 'high', 'xhigh']) {
+        const opt = element('option', '', `effort: ${val}`);
+        opt.value = val;
+        if ((model.reasoningEffort || 'high') === val) opt.selected = true;
+        rowEffort.append(opt);
+      }
+      rowEffort.addEventListener('change', async () => {
+        rowEffort.disabled = true;
+        try {
+          const res = await storageAPI.setXingchiEffort({ effort: rowEffort.value, name: model.name });
+          if (!res?.success) throw new Error(res?.error || 'Could not update effort.');
+          customModelsCache.ts = 0;
+          setStatus(rowStatus, `Reasoning effort set to ${rowEffort.value}.`);
+        } catch (error) {
+          setStatus(rowStatus, error instanceof Error ? error.message : String(error), true);
+        } finally {
+          if (rowEffort.isConnected) rowEffort.disabled = false;
+        }
+      });
       actions.append(
+        rowEffort,
         actionButton(
           model.enabled === false ? 'Enable' : 'Disable',
           async () => {
@@ -340,7 +375,7 @@ window.addEventListener('DOMContentLoaded', () => {
     const effortSelect = element('select', 'agy-xc-select');
     effortSelect.id = 'agy-xingchi-effort';
     effortSelect.setAttribute('aria-label', 'Reasoning Effort');
-    for (const val of ['high', 'medium', 'low', 'none']) {
+    for (const val of ['high', 'xhigh', 'medium', 'low', 'none']) {
       const opt = element('option', '', `effort: ${val}`);
       opt.value = val;
       effortSelect.append(opt);
@@ -535,8 +570,65 @@ window.addEventListener('DOMContentLoaded', () => {
       panel.style.left = `${Math.round(left)}px`;
       panel.style.top = `${Math.round(top)}px`;
     };
+    let currentEffort = 'high';
+    let effortVersion = 0;
+    const refreshEffortState = async () => {
+      const version = ++effortVersion;
+      try {
+        const models = await storageAPI.getCustomModels();
+        if (version !== effortVersion) return;
+        customModelsCache.models = models.filter((m) => m.enabled !== false);
+        customModelsCache.ts = Date.now();
+        const activeLabel = getActiveModelLabel().toLowerCase();
+        const matched =
+          models.find((m) => (m.displayName || '').toLowerCase() === activeLabel) ||
+          models.find((m) => m.provider === 'xingchi' && m.enabled !== false);
+        if (matched?.reasoningEffort) currentEffort = matched.reasoningEffort;
+        if (flyout) {
+          for (const pill of Array.from(flyout.querySelectorAll<HTMLButtonElement>('.agy-xc-effort-pill'))) {
+            pill.setAttribute('aria-pressed', pill.dataset.effort === currentEffort ? 'true' : 'false');
+          }
+        }
+      } catch {
+        /* ignore */
+      }
+    };
     const renderFlyoutItems = (panel: HTMLElement) => {
       panel.replaceChildren();
+      const effortBar = element('div', 'agy-xc-effort-bar');
+      effortBar.dataset.testid = 'agy-xingchi-effort-bar';
+      effortBar.append(element('span', 'agy-xc-effort-label', 'Effort:'));
+      for (const val of ['none', 'low', 'medium', 'high', 'xhigh']) {
+        const pill = element('button', 'agy-xc-effort-pill', val);
+        pill.type = 'button';
+        pill.dataset.effort = val;
+        pill.setAttribute('aria-pressed', currentEffort === val ? 'true' : 'false');
+        pill.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        });
+        pill.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        });
+        pill.addEventListener('click', async (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          effortVersion++;
+          currentEffort = val;
+          for (const other of Array.from(effortBar.querySelectorAll<HTMLButtonElement>('.agy-xc-effort-pill'))) {
+            other.setAttribute('aria-pressed', other.dataset.effort === val ? 'true' : 'false');
+          }
+          try {
+            await storageAPI.setXingchiEffort({ effort: val });
+            customModelsCache.ts = 0;
+          } catch {
+            /* ignore */
+          }
+        });
+        effortBar.append(pill);
+      }
+      panel.append(effortBar);
       for (const entry of currentEntries) {
         const item = element('button', 'agy-xc-flyout-item');
         item.type = 'button';
@@ -605,6 +697,7 @@ window.addEventListener('DOMContentLoaded', () => {
       }
       renderFlyoutItems(flyout);
       positionFlyout(flyout);
+      void refreshEffortState();
       trigger.setAttribute('aria-expanded', 'true');
       trigger.dataset.open = 'true';
       if (focusItem) {
@@ -742,9 +835,50 @@ window.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  let errorCheckInFlight = false;
+  function annotateAgentErrors(): void {
+    if (errorCheckInFlight) return;
+    const candidates = Array.from(document.querySelectorAll<HTMLElement>('div, section, article')).filter((node) => {
+      if (node.dataset.agyErrorAnnotated || node.querySelector('[data-testid="agy-xingchi-error-detail"]')) return false;
+      const text = node.textContent || '';
+      if (!text.includes('Agent execution terminated due to error.') || !text.includes('Error ID:')) return false;
+      return !Array.from(node.children).some(
+        (child) =>
+          (child.textContent || '').includes('Agent execution terminated due to error.') &&
+          (child.textContent || '').includes('Error ID:'),
+      );
+    });
+    const target = candidates[candidates.length - 1];
+    if (!target) return;
+    errorCheckInFlight = true;
+    void storageAPI
+      .getLastProxyError()
+      .then((res) => {
+        const err = res?.error;
+        if (!err || !target.isConnected || target.dataset.agyErrorAnnotated) return;
+        if (Date.now() - err.timestamp > 120_000) return;
+        installStyles();
+        target.dataset.agyErrorAnnotated = '1';
+        const detail = element(
+          'div',
+          'agy-xc-error-detail',
+          `[Xingchi · ${err.model} · HTTP ${err.status}] ${err.message}`,
+        );
+        detail.dataset.testid = 'agy-xingchi-error-detail';
+        target.append(detail);
+      })
+      .catch(() => {
+        /* ignore */
+      })
+      .finally(() => {
+        errorCheckInFlight = false;
+      });
+  }
+
   injectXingchiSection();
   if (document.body) {
     checkModelPickerSearch();
+    annotateAgentErrors();
     let pending: ReturnType<typeof setTimeout> | undefined;
     const observer = new MutationObserver(() => {
       if (pending) clearTimeout(pending);
@@ -752,6 +886,7 @@ window.addEventListener('DOMContentLoaded', () => {
         pending = undefined;
         injectXingchiSection();
         checkModelPickerSearch();
+        annotateAgentErrors();
       }, 150);
     });
     observer.observe(document.body, {

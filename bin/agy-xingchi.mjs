@@ -20,7 +20,8 @@ function printHelp() {
 Usage:
   agy-xingchi install --api-key <KEY> [options]
   agy-xingchi sync [--api-key <KEY>] [--models id1,id2]
-  agy-xingchi add <model-id> [--format responses|anthropic|openai] [--effort high|medium|low|none] [--name "Label"]
+  agy-xingchi add <model-id> [--format responses|anthropic|openai] [--effort none|low|medium|high|xhigh] [--name "Label"]
+  agy-xingchi effort <none|low|medium|high|xhigh> [model-id]
   agy-xingchi remove <model-id-or-name>
   agy-xingchi models
   agy-xingchi quota
@@ -343,6 +344,27 @@ export async function runCli(argv = process.argv.slice(2)) {
       ...(opts.apiKey || process.env.XINGCHI_API_KEY ? { apiKey: opts.apiKey || process.env.XINGCHI_API_KEY } : {}),
     });
     console.log(`Added ${res.model.displayName} (${res.model.externalModelName} · ${res.model.apiFormat})`);
+    return;
+  }
+  if (command === 'effort') {
+    const opts = parseFlags(rest);
+    const level = opts.positionals[0];
+    const target = opts.positionals[1];
+    const allowed = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+    if (!level || !allowed.has(level)) {
+      throw new Error('Usage: agy-xingchi effort <none|low|medium|high|xhigh> [model-id]');
+    }
+    const manager = loadManager(opts.dataDir);
+    const saved = manager.store.read();
+    let updated = 0;
+    for (const model of saved) {
+      if (model.provider !== 'xingchi') continue;
+      if (target && model.name !== target && model.externalModelName !== target && model.name !== `models/xingchi/${target}`) continue;
+      manager.store.save({ ...model, reasoningEffort: level });
+      updated++;
+    }
+    if (!updated) throw new Error(target ? `Model not found: ${target}` : 'No Xingchi models configured.');
+    console.log(`Updated reasoningEffort=${level} on ${updated} Xingchi model(s).`);
     return;
   }
   if (command === 'remove') {

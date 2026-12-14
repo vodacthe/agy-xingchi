@@ -39,6 +39,20 @@ const counts = {
   circuitSkips: 0,
 };
 
+export interface LastProxyError {
+  timestamp: number;
+  model: string;
+  displayName?: string;
+  status: number;
+  message: string;
+}
+
+let lastProxyError: LastProxyError | null = null;
+
+export function getLastProxyError(): LastProxyError | null {
+  return lastProxyError ? { ...lastProxyError } : null;
+}
+
 export function getProxyMetrics() {
   return { ...counts, circuits: circuits.snapshot() };
 }
@@ -613,6 +627,7 @@ export async function runCustomModelRequest(
           }
           circuits.succeed(circuitKey);
           completed = true;
+          lastProxyError = null;
           counts.succeeded += 1;
           res.end();
           return;
@@ -648,6 +663,15 @@ export async function runCustomModelRequest(
       if (!failure.mayFallback) break;
     }
 
+    if (!signal.aborted) {
+      lastProxyError = {
+        timestamp: Date.now(),
+        model: effectiveModel.externalModelName || effectiveModel.name,
+        displayName: effectiveModel.displayName,
+        status: failure.status,
+        message: failure.message,
+      };
+    }
     if (!signal.aborted && !res.writableEnded && !res.destroyed) {
       if (res.headersSent) {
         res.write(`event: error\ndata: ${JSON.stringify({ error: { message: failure.message, code: failure.status } })}\n\n`);
@@ -658,6 +682,15 @@ export async function runCustomModelRequest(
       res.end();
     }
   } catch {
+    if (!signal.aborted) {
+      lastProxyError = {
+        timestamp: Date.now(),
+        model: effectiveModel.externalModelName || effectiveModel.name,
+        displayName: effectiveModel.displayName,
+        status: failure.status,
+        message: failure.message,
+      };
+    }
     if (!signal.aborted && !res.writableEnded && !res.destroyed) {
       if (!res.headersSent) res.writeHead(502, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: { message: 'Model request failed.' } }));

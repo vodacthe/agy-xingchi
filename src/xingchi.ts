@@ -6,7 +6,7 @@ export const XINGCHI_API_URL = 'https://api.xingchiapi.com/v1';
 export const XINGCHI_MODELS_URL = 'https://api.xingchiapi.com/v1/models';
 export const XINGCHI_USAGE_URL = 'https://api.xingchiapi.com/v1/usage';
 
-export const XINGCHI_USER_AGENT = `opencode/2.0.26`;
+export const XINGCHI_USER_AGENT = `opencode/2.0.22`;
 
 export interface DiscoveredXingchiModel {
   id: string;

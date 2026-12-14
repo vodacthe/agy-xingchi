@@ -189,11 +189,29 @@ describe('Xingchi model picker grouping submenu', () => {
     windows.push(dom);
     await new Promise<void>((done) => dom.window.addEventListener('DOMContentLoaded', () => done(), { once: true }));
 
+    const invoke = vi.fn(async (channel: string, payload?: unknown) => {
+      if (channel === 'storage:get-custom-models') {
+        return [{ name: 'models/xingchi/gpt-6.1-sol', displayName: 'Xingchi · gpt-6.1-sol', provider: 'xingchi', reasoningEffort: 'high', enabled: true }];
+      }
+      if (channel === 'storage:set-xingchi-effort') return { success: true, ...(payload as object) };
+      if (channel === 'storage:get-last-proxy-error') {
+        return {
+          success: true,
+          error: {
+            timestamp: Date.now(),
+            model: 'gpt-6.1-sol',
+            status: 403,
+            message: 'XingchiAPI rejected this client (HTTP 403 client_not_allowed).',
+          },
+        };
+      }
+      return [];
+    });
     Object.assign(dom.getInternalVMContext(), {
       exports: {},
       require: (name: string) => {
         if (name !== 'electron') throw new Error(`Unexpected module ${name}`);
-        return { ipcRenderer: { invoke: vi.fn(async () => []) } };
+        return { ipcRenderer: { invoke } };
       },
       fetch: vi.fn(async () => new Response('{"models":{}}', { headers: { 'content-type': 'application/json' } })),
     });
@@ -222,6 +240,13 @@ describe('Xingchi model picker grouping submenu', () => {
     groupTrigger.click();
     const flyout = dom.window.document.querySelector<HTMLElement>('[data-testid="agy-xingchi-flyout"]')!;
     expect(flyout).toBeTruthy();
+    const mediumPill = flyout.querySelector<HTMLButtonElement>('.agy-xc-effort-pill[data-effort="medium"]')!;
+    expect(mediumPill).toBeTruthy();
+    mediumPill.click();
+    await settle();
+    expect(invoke).toHaveBeenCalledWith('storage:set-xingchi-effort', { effort: 'medium' });
+    expect(mediumPill.getAttribute('aria-pressed')).toBe('true');
+
     const flyoutItems = Array.from(flyout.querySelectorAll<HTMLButtonElement>('.agy-xc-flyout-item'));
     expect(flyoutItems.map((b) => b.dataset.modelLabel)).toEqual([
       'Xingchi · gpt-6.1-sol',
@@ -245,5 +270,15 @@ describe('Xingchi model picker grouping submenu', () => {
     expect(groupTrigger.hidden).toBe(false);
     expect(astraBtn.style.display).toBe('none');
     expect(gpt56Btn.style.display).toBe('none');
+
+    dom.window.document.body.insertAdjacentHTML(
+      'beforeend',
+      '<div id="chat-err"><div>Error Agent execution terminated due to error.</div><div>Error ID: acb-123</div></div>',
+    );
+    await vi.waitFor(() => {
+      const detail = dom.window.document.querySelector<HTMLElement>('[data-testid="agy-xingchi-error-detail"]');
+      expect(detail?.textContent).toContain('HTTP 403');
+      expect(detail?.textContent).toContain('client_not_allowed');
+    });
   });
 });
