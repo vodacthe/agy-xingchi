@@ -128,8 +128,9 @@ export async function fetchXingchiModels(apiKey: string, requestJson: JsonReques
   let response: { status: number; data: unknown };
   try {
     response = await requestJson(XINGCHI_MODELS_URL, { Authorization: `Bearer ${apiKey.trim()}` });
-  } catch {
-    throw new Error('Could not connect to XingchiAPI to fetch models.');
+  } catch (error) {
+    const detail = error instanceof Error && error.message ? ` (${error.message})` : '';
+    throw new Error(`Could not connect to XingchiAPI to fetch models${detail}.`);
   }
   if (response.status === 401 || response.status === 403) {
     throw new Error(`XingchiAPI rejected the API key (HTTP ${response.status}).`);
@@ -145,8 +146,9 @@ export async function fetchXingchiQuota(apiKey: string, requestJson: JsonRequest
   let response: { status: number; data: unknown };
   try {
     response = await requestJson(XINGCHI_USAGE_URL, { Authorization: `Bearer ${apiKey.trim()}` });
-  } catch {
-    throw new Error('Could not retrieve Xingchi budget. Check connectivity and retry.');
+  } catch (error) {
+    const detail = error instanceof Error && error.message ? ` (${error.message})` : '';
+    throw new Error(`Could not retrieve Xingchi budget${detail}. Check connectivity and retry.`);
   }
   if (response.status !== 200) {
     throw new Error(`Xingchi budget request failed (HTTP ${response.status}).`);

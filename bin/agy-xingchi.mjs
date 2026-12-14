@@ -163,8 +163,17 @@ async function cmdInstall(argv) {
     apiKey = await promptSecret('Enter XingchiAPI key: ');
   }
   const explicitModels = opts.models ? opts.models.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
-  const syncResult = await manager.syncXingchi({ ...(apiKey ? { apiKey } : {}), ...(explicitModels ? { models: explicitModels } : {}) });
-  console.log(`[Xingchi] Synced ${syncResult.count} model(s).${syncResult.quota ? ' ' + formatBudget(syncResult.quota) : ''}`);
+  const existingCount = manager.store.read().length;
+  try {
+    const syncResult = await manager.syncXingchi({ ...(apiKey ? { apiKey } : {}), ...(explicitModels ? { models: explicitModels } : {}) });
+    console.log(`[Xingchi] Synced ${syncResult.count} model(s).${syncResult.quota ? ' ' + formatBudget(syncResult.quota) : ''}`);
+  } catch (error) {
+    if (existingCount > 0 && /Could not connect to XingchiAPI/i.test(error.message || '')) {
+      console.warn(`[Xingchi] Sync skipped (${error.message}); keeping ${existingCount} saved model(s).`);
+    } else {
+      throw error;
+    }
+  }
 
   const results = {};
 

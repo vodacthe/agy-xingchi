@@ -86,9 +86,9 @@ export function requestJson(
       },
     );
     timer = setTimeout(() => {
-      finish(new Error('Connection timed out after 10 seconds'));
+      finish(new Error('Connection timed out after 30 seconds'));
       req.destroy();
-    }, 10000);
+    }, 30000);
     req.on('error', (error) => finish(error));
     req.end();
   });
