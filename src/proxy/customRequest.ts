@@ -112,6 +112,42 @@ export function classifyXingchiError(status: number, errorBody: string): string 
   return undefined;
 }
 
+export function extractUpstreamErrorSummary(errorBody: string): string {
+  if (!errorBody) return '';
+  let message = '';
+  let code = '';
+  try {
+    const parsed = JSON.parse(errorBody) as {
+      error?: { message?: unknown; code?: unknown; type?: unknown } | string;
+      message?: unknown;
+      code?: unknown;
+    };
+    if (typeof parsed?.error === 'string') message = parsed.error;
+    else if (parsed?.error && typeof parsed.error === 'object') {
+      if (typeof parsed.error.message === 'string') message = parsed.error.message;
+      if (typeof parsed.error.code === 'string') code = parsed.error.code;
+      else if (typeof parsed.error.type === 'string') code = parsed.error.type;
+    }
+    if (!message && typeof parsed?.message === 'string') message = parsed.message;
+    if (!code && typeof parsed?.code === 'string') code = parsed.code;
+  } catch {
+    return '';
+  }
+  const clean = (value: string) =>
+    value
+      .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+      .replace(/\bsk-[a-zA-Z0-9_-]{8,}\b/g, '[redacted]')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const cleanMessage = clean(message).slice(0, 260);
+  const cleanCode = clean(code).slice(0, 64);
+  if (!cleanMessage && !cleanCode) return '';
+  if (cleanCode && cleanMessage && !cleanMessage.toLowerCase().includes(cleanCode.toLowerCase())) {
+    return `${cleanMessage} (${cleanCode})`;
+  }
+  return cleanMessage || cleanCode;
+}
+
 function candidateHasVisibleText(candidate: unknown): boolean {
   const content = (candidate as { content?: { parts?: { text?: unknown; thought?: boolean }[] } })?.content;
   return (
@@ -361,6 +397,8 @@ export async function runCustomModelRequest(
             const guardedBody = omitUnsupportedToolImages(prompted, detectModelCapabilities(model).supportsImages);
             const body = trimContext(guardedBody, model.contextWindow, outputBudget);
             const effective = outputBudget ? { ...model, maxOutputTokens: outputBudget } : model;
+            const upstreamStream =
+              isStream || (format === 'responses' && (model.provider === 'xingchi' || isXingchiUrl(model.apiUrl)));
             payload = applyRequestOptions(
               registry.translateRequest(model.provider, body, externalName, format, stateKey) as Record<
                 string,
@@ -368,7 +406,7 @@ export async function runCustomModelRequest(
               >,
               effective,
               format,
-              isStream,
+              upstreamStream,
               compactionEffort,
             );
             const target = model.rawUrl
@@ -376,7 +414,7 @@ export async function runCustomModelRequest(
               : registry.getProviderUrl(
                   model.apiUrl,
                   externalName,
-                  isStream,
+                  upstreamStream,
                   registry.getTranslator(model.provider, format),
                 );
             url = new URL(target);
@@ -415,9 +453,8 @@ export async function runCustomModelRequest(
 
           const status = upstream.statusCode || 502;
           if (status < 200 || status >= 300) {
-            const xingchi = isXingchiUrl(model.apiUrl);
-            const errorBody =
-              status === 400 || status === 422 || (xingchi && status === 403) ? await boundedErrorBody(upstream) : '';
+            const xingchi = model.provider === 'xingchi' || isXingchiUrl(model.apiUrl);
+            const errorBody = await boundedErrorBody(upstream);
             const retryAfter = parseRetryAfter(upstream.headers['retry-after']);
             const hint = status === 400 || status === 422 ? toolSchemaErrorHint(errorBody) : '';
             upstream.destroy();
@@ -425,8 +462,10 @@ export async function runCustomModelRequest(
             if (xingchiMessage) {
               throw new UpstreamError(xingchiMessage, status, false, 0, false);
             }
+            const summary = extractUpstreamErrorSummary(errorBody);
+            const detail = summary ? ` ${summary}` : '';
             throw new UpstreamError(
-              `Upstream returned HTTP ${status}.${hint}`,
+              `Upstream returned HTTP ${status}.${detail}${hint}`,
               status,
               status === 408 || status === 429 || status >= 500,
               retryAfter,
@@ -434,9 +473,10 @@ export async function runCustomModelRequest(
             );
           }
 
+          const upstreamSse = String(upstream.headers['content-type']).includes('text/event-stream');
           if (
-            (isStream || kind === 'generation-test') &&
-            String(upstream.headers['content-type']).includes('text/event-stream')
+            (isStream || kind === 'generation-test' || upstreamSse) &&
+            upstreamSse
           ) {
             const decoder = new StringDecoder('utf8');
             let buffer = '';
@@ -444,7 +484,9 @@ export async function runCustomModelRequest(
             let emitted = false;
             let emittedText = false;
             let finalReason = false;
+            let lastFinishReason: string | undefined;
             let terminal = false;
+            const bufferedParts: Record<string, unknown>[] = [];
             const event = () => {
               const data = dataLines.join('\n');
               dataLines = [];
@@ -519,8 +561,30 @@ export async function runCustomModelRequest(
                 observeCandidate(mapped);
                 if (mapped.content?.parts?.length) emitted = true;
                 if (candidateHasVisibleText(mapped)) emittedText = true;
-                if (mapped.finishReason && mapped.finishReason !== 'OTHER') finalReason = true;
-                if (emitted && kind !== 'generation-test') writeCandidate(mapped);
+                if (mapped.finishReason && mapped.finishReason !== 'OTHER') {
+                  finalReason = true;
+                  lastFinishReason = mapped.finishReason;
+                }
+                if (emitted && kind !== 'generation-test') {
+                  if (isStream) writeCandidate(mapped);
+                  else if (Array.isArray(mapped.content?.parts)) {
+                    for (const part of mapped.content.parts as Record<string, unknown>[]) {
+                      const prev = bufferedParts[bufferedParts.length - 1];
+                      if (
+                        typeof part.text === 'string' &&
+                        prev &&
+                        typeof prev.text === 'string' &&
+                        Boolean(prev.thought) === Boolean(part.thought) &&
+                        !prev.functionCall &&
+                        !part.functionCall
+                      ) {
+                        prev.text = `${prev.text}${part.text}`;
+                      } else {
+                        bufferedParts.push({ ...part });
+                      }
+                    }
+                  }
+                }
               }
             };
             const drain = () => {
@@ -558,6 +622,20 @@ export async function runCustomModelRequest(
                 );
               }
               if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'application/json' });
+            } else if (!isStream) {
+              prepared.context.modelName = effectiveModel.name;
+              const merged = {
+                candidates: [
+                  {
+                    content: { parts: bufferedParts, role: 'model' },
+                    finishReason: lastFinishReason || 'STOP',
+                    index: 0,
+                  },
+                ],
+              };
+              const routed = subagentRouting.rewriteResponse(merged, prepared.context, resolveSubagent);
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify(envelope(routed, cloudEnvelope)));
             } else if (!finalReason) {
               writeCandidate({ content: { parts: [], role: 'model' }, finishReason: 'STOP', index: 0 });
             }

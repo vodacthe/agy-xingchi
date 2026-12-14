@@ -126,6 +126,66 @@ describe('Responses streaming generation probe', () => {
 
     expect(classifyXingchiError(429, '{}')).toBeUndefined();
   });
+
+  it('extracts concise upstream error messages while redacting sk- secrets and forces stream:true for Xingchi responses', async () => {
+    const { extractUpstreamErrorSummary, runCustomModelRequest } = await import('../proxy/customRequest');
+    expect(
+      extractUpstreamErrorSummary(
+        JSON.stringify({
+          error: { message: 'Model "gpt-6.1-sol" not found for sk-1234567890abcdef', type: 'model_not_found' },
+        }),
+      ),
+    ).toBe('Model "gpt-6.1-sol" not found for [redacted] (model_not_found)');
+
+    const upstream = await startUpstream((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.end(
+        'data: {"type":"response.output_text.delta","delta":"Hel"}\n\n' +
+          'data: {"type":"response.output_text.delta","delta":"lo"}\n\n' +
+          'data: {"type":"response.completed","response":{"output":[{"type":"message","content":[{"type":"output_text","text":"Hello"}]}]}}\n\n',
+      );
+    });
+    const chunks: Buffer[] = [];
+    const { Writable } = await import('node:stream');
+    const mockRes = Object.assign(
+      new Writable({
+        write(chunk, _enc, cb) {
+          chunks.push(Buffer.from(chunk));
+          cb();
+        },
+      }),
+      {
+        statusCode: 200,
+        headersSent: false,
+        writeHead(status: number) {
+          this.statusCode = status;
+          this.headersSent = true;
+          return this;
+        },
+      },
+    );
+    await runCustomModelRequest(
+      mockRes as unknown as http.ServerResponse,
+      {
+        name: 'models/xingchi/gpt-6.1-sol',
+        displayName: 'Xingchi · gpt-6.1-sol',
+        description: '',
+        provider: 'xingchi',
+        apiFormat: 'responses',
+        apiUrl: `http://127.0.0.1:${upstream.port}/v1`,
+        apiKey: 'sk-test',
+        externalModelName: 'gpt-6.1-sol',
+        enabled: true,
+      },
+      { contents: [{ role: 'user', parts: [{ text: 'hi' }] }] },
+      false,
+      [],
+      false,
+    );
+    expect(upstream.requests[0].body.stream).toBe(true);
+    const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    expect(parsed.candidates[0].content.parts[0].text).toBe('Hello');
+  });
 });
 
 describe('cross-runtime local-gcm encryption and clean empty config', () => {
