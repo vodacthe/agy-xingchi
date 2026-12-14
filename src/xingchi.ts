@@ -6,17 +6,7 @@ export const XINGCHI_API_URL = 'https://api.xingchiapi.com/v1';
 export const XINGCHI_MODELS_URL = 'https://api.xingchiapi.com/v1/models';
 export const XINGCHI_USAGE_URL = 'https://api.xingchiapi.com/v1/usage';
 
-function resolveClientVersion(): string {
-  try {
-    const pkg = require('../package.json') as { name?: string; version?: string };
-    if (pkg?.name === 'agy-xingchi' && typeof pkg.version === 'string' && pkg.version) return pkg.version;
-  } catch {
-    // Inside Antigravity Desktop app.asar, package.json belongs to Antigravity.
-  }
-  return '1.0.9';
-}
-
-export const XINGCHI_USER_AGENT = `agy-xingchi/${resolveClientVersion()}`;
+export const XINGCHI_USER_AGENT = `opencode/2.0.26`;
 
 export interface DiscoveredXingchiModel {
   id: string;
