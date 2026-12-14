@@ -658,7 +658,7 @@ window.addEventListener('DOMContentLoaded', () => {
     };
     const openFlyout = (focusItem = false) => {
       clearCloseTimer();
-      if (trigger.hidden || currentEntries.length < 2) return;
+      if (trigger.hidden || currentEntries.length < 1) return;
       if (!flyout) {
         flyout = element('div', 'agy-xc-flyout');
         flyout.setAttribute('role', 'menu');
@@ -752,14 +752,18 @@ window.addEventListener('DOMContentLoaded', () => {
       }
       currentEntries = entries;
 
-      if (!query && entries.length >= 2) {
+      if (!query && entries.length >= 1) {
         const groupedNodes = new Set(entries.map((entry) => entry.node));
         for (const entry of entries) hideNode(entry.node);
         if (trigger.parentElement !== menu && entries[0].node.parentElement) {
           entries[0].node.insertAdjacentElement('beforebegin', trigger);
         }
         const activeEntry = entries.find((entry) => entry.selected);
-        currentSpan.textContent = activeEntry ? activeEntry.shortLabel : `${entries.length} models`;
+        currentSpan.textContent = activeEntry
+          ? activeEntry.shortLabel
+          : entries.length === 1
+            ? entries[0].shortLabel
+            : `${entries.length} models`;
         checkSpan.hidden = !activeEntry;
         trigger.hidden = false;
         let matches = 0;
