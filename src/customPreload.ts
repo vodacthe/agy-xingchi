@@ -142,6 +142,18 @@ window.addEventListener('DOMContentLoaded', () => {
       .agy-model-search-box{padding:6px 8px;border-bottom:1px solid rgba(128,128,128,.2)}
       .agy-model-search-input{width:100%;padding:5px 8px;border-radius:5px;border:1px solid rgba(128,128,128,.35);background:transparent;color:inherit;font-size:12px}
       .agy-model-no-results{padding:10px;font-size:12px;opacity:.7;text-align:center}
+      .agy-xc-group-trigger[hidden],.agy-model-no-results[hidden]{display:none!important}
+      .agy-xc-group-trigger{display:flex;align-items:center;gap:6px;width:100%;padding:6px 8px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;font-size:13px;text-align:left;cursor:pointer;outline:none;user-select:none}
+      .agy-xc-group-trigger:hover,.agy-xc-group-trigger:focus-visible,.agy-xc-group-trigger[data-open="true"]{background:rgba(128,128,128,.16)}
+      .agy-xc-group-slot{width:16px;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center}
+      .agy-xc-group-name{font-weight:500;flex-shrink:0}
+      .agy-xc-group-current{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.65;font-size:12px}
+      .agy-xc-group-check{flex-shrink:0;font-size:12px;opacity:.9}
+      .agy-xc-group-chevron{flex-shrink:0;opacity:.55;font-size:14px;line-height:1}
+      .agy-xc-flyout{position:fixed;z-index:2147483647;min-width:210px;max-width:300px;max-height:min(420px,calc(100vh - 24px));overflow-y:auto;padding:4px;border-radius:10px;border:1px solid rgba(128,128,128,.28);box-shadow:0 10px 30px rgba(0,0,0,.35);display:flex;flex-direction:column;gap:1px}
+      .agy-xc-flyout-item{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:6px 10px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;font-size:13px;text-align:left;cursor:pointer;outline:none;user-select:none}
+      .agy-xc-flyout-item:hover,.agy-xc-flyout-item:focus-visible{background:rgba(128,128,128,.16)}
+      .agy-xc-flyout-label{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     `;
     document.head.append(style);
   }
@@ -402,19 +414,27 @@ window.addEventListener('DOMContentLoaded', () => {
     });
     if (!menu) return;
     installStyles();
-    const box = element('div', 'agy-model-search-box');
-    const input = element('input', 'agy-model-search-input');
-    input.type = 'search';
-    input.placeholder = 'Search models…';
-    input.setAttribute('aria-label', 'Search models');
+    const existingInput = menu.querySelector<HTMLInputElement>('input');
+    const box = existingInput ? undefined : element('div', 'agy-model-search-box');
+    const input = existingInput || element('input', 'agy-model-search-input');
+    if (!existingInput && box) {
+      input.type = 'search';
+      input.placeholder = 'Search models…';
+      input.setAttribute('aria-label', 'Search models');
+      box.append(input);
+    }
     const empty = element('div', 'agy-model-no-results', 'No matching models');
     empty.hidden = true;
-    box.append(input);
-    const header = Array.from(menu.querySelectorAll<HTMLElement>('*')).find(
-      (node) => !node.children.length && node.textContent?.trim() === 'Model',
-    );
-    (header || menu).insertAdjacentElement(header ? 'afterend' : 'afterbegin', box);
-    box.after(empty);
+    if (box) {
+      const header = Array.from(menu.querySelectorAll<HTMLElement>('*')).find(
+        (node) => !node.children.length && node.textContent?.trim() === 'Model',
+      );
+      (header || menu).insertAdjacentElement(header ? 'afterend' : 'afterbegin', box);
+      box.after(empty);
+    } else {
+      menu.append(empty);
+    }
+
     const displays = new Map<HTMLElement, { value: string; priority: string }>();
     const items = () =>
       Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"], [role="option"], button'))
@@ -422,8 +442,17 @@ window.addEventListener('DOMContentLoaded', () => {
           (node) =>
             !node.parentElement?.closest('[role="menuitem"], [role="menuitemradio"], [role="option"]') &&
             !node.closest('.agy-model-search-box') &&
+            !node.classList.contains('agy-xc-group-trigger') &&
             !/^View\s+Usage/i.test(node.textContent?.trim() || ''),
         );
+    const hideNode = (node: HTMLElement) => {
+      if (displays.has(node)) return;
+      displays.set(node, {
+        value: node.style.getPropertyValue('display'),
+        priority: node.style.getPropertyPriority('display'),
+      });
+      node.style.setProperty('display', 'none', 'important');
+    };
     const restore = (node: HTMLElement) => {
       const old = displays.get(node);
       if (!old) return;
@@ -431,28 +460,249 @@ window.addEventListener('DOMContentLoaded', () => {
       else node.style.removeProperty('display');
       displays.delete(node);
     };
+
+    const getActiveModelLabel = (): string => {
+      const btn = document.querySelector<HTMLElement>('[data-testid="model-selector-trigger"]');
+      return (btn?.getAttribute('data-model-label') || btn?.textContent || '').trim();
+    };
+    const parseXingchiLabel = (node: HTMLElement): { fullLabel: string; shortLabel: string } | null => {
+      const fullLabel = (node.getAttribute('data-model-label') || node.textContent || '').replace(/\s+/g, ' ').trim();
+      const match = /^xingchi\s*·\s*(.+)$/i.exec(fullLabel);
+      return match ? { fullLabel, shortLabel: match[1].trim() } : null;
+    };
+    const isItemSelected = (node: HTMLElement, fullLabel: string, activeLabel: string): boolean => {
+      if (
+        node.getAttribute('aria-checked') === 'true' ||
+        node.getAttribute('aria-selected') === 'true' ||
+        node.getAttribute('data-selected') === 'true' ||
+        node.getAttribute('data-checked') === 'true'
+      ) {
+        return true;
+      }
+      return Boolean(activeLabel && activeLabel.toLowerCase() === fullLabel.toLowerCase());
+    };
+
+    type XingchiEntry = { node: HTMLElement; fullLabel: string; shortLabel: string; selected: boolean };
+    let currentEntries: XingchiEntry[] = [];
+    const trigger = element('button', 'agy-xc-group-trigger');
+    trigger.type = 'button';
+    trigger.hidden = true;
+    trigger.setAttribute('role', 'menuitem');
+    trigger.setAttribute('aria-haspopup', 'menu');
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.dataset.testid = 'agy-xingchi-group-trigger';
+    const slotSpan = element('span', 'agy-xc-group-slot');
+    const nameSpan = element('span', 'agy-xc-group-name', 'Xingchi');
+    const currentSpan = element('span', 'agy-xc-group-current');
+    const checkSpan = element('span', 'agy-xc-group-check', '✓');
+    checkSpan.hidden = true;
+    const chevronSpan = element('span', 'agy-xc-group-chevron', '›');
+    trigger.append(slotSpan, nameSpan, currentSpan, checkSpan, chevronSpan);
+
+    let flyout: HTMLElement | undefined;
+    let closeTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearCloseTimer = () => {
+      if (closeTimer) {
+        clearTimeout(closeTimer);
+        closeTimer = undefined;
+      }
+    };
+    const closeFlyout = () => {
+      clearCloseTimer();
+      if (flyout) {
+        flyout.remove();
+        flyout = undefined;
+      }
+      trigger.setAttribute('aria-expanded', 'false');
+      delete trigger.dataset.open;
+    };
+    const scheduleClose = () => {
+      clearCloseTimer();
+      closeTimer = setTimeout(closeFlyout, 180);
+    };
+    const positionFlyout = (panel: HTMLElement) => {
+      const menuRect = menu.getBoundingClientRect();
+      const triggerRect = trigger.getBoundingClientRect();
+      const panelRect = panel.getBoundingClientRect();
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 720;
+      let left = menuRect.right + 6;
+      if (panelRect.width > 0 && left + panelRect.width > vw - 8) {
+        left = Math.max(8, menuRect.left - panelRect.width - 6);
+      }
+      const maxTop = Math.max(8, vh - (panelRect.height || 240) - 8);
+      const top = Math.min(Math.max(8, triggerRect.top - 4), maxTop);
+      panel.style.left = `${Math.round(left)}px`;
+      panel.style.top = `${Math.round(top)}px`;
+    };
+    const renderFlyoutItems = (panel: HTMLElement) => {
+      panel.replaceChildren();
+      for (const entry of currentEntries) {
+        const item = element('button', 'agy-xc-flyout-item');
+        item.type = 'button';
+        item.setAttribute('role', 'menuitem');
+        item.dataset.modelLabel = entry.fullLabel;
+        item.setAttribute('aria-checked', entry.selected ? 'true' : 'false');
+        const labelSpan = element('span', 'agy-xc-flyout-label', entry.shortLabel);
+        item.append(labelSpan);
+        if (entry.selected) item.append(element('span', 'agy-xc-group-check', '✓'));
+        item.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        });
+        item.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        });
+        item.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          closeFlyout();
+          restore(entry.node);
+          entry.node.click();
+        });
+        panel.append(item);
+      }
+    };
+    const openFlyout = (focusItem = false) => {
+      clearCloseTimer();
+      if (trigger.hidden || currentEntries.length < 2) return;
+      if (!flyout) {
+        flyout = element('div', 'agy-xc-flyout');
+        flyout.setAttribute('role', 'menu');
+        flyout.dataset.testid = 'agy-xingchi-flyout';
+        const menuStyle = window.getComputedStyle(menu);
+        const bg = menuStyle.backgroundColor;
+        flyout.style.backgroundColor = !bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)' ? '#1f1f1f' : bg;
+        flyout.style.color = menuStyle.color || '#e5e5e5';
+        if (menuStyle.borderColor) flyout.style.borderColor = menuStyle.borderColor;
+        if (menuStyle.borderRadius) flyout.style.borderRadius = menuStyle.borderRadius;
+        if (menuStyle.boxShadow && menuStyle.boxShadow !== 'none') flyout.style.boxShadow = menuStyle.boxShadow;
+        if (menuStyle.fontFamily) flyout.style.fontFamily = menuStyle.fontFamily;
+        flyout.addEventListener('mouseenter', clearCloseTimer);
+        flyout.addEventListener('mouseleave', scheduleClose);
+        flyout.addEventListener('pointerdown', (e) => e.stopPropagation());
+        flyout.addEventListener('mousedown', (e) => e.stopPropagation());
+        flyout.addEventListener('keydown', (event) => {
+          const btns = Array.from(flyout?.querySelectorAll<HTMLButtonElement>('.agy-xc-flyout-item') || []);
+          const idx = btns.indexOf(document.activeElement as HTMLButtonElement);
+          if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            event.stopPropagation();
+            btns[(idx + 1) % Math.max(1, btns.length)]?.focus();
+          } else if (event.key === 'ArrowUp') {
+            event.preventDefault();
+            eStop(event);
+            btns[(idx - 1 + btns.length) % Math.max(1, btns.length)]?.focus();
+          } else if (event.key === 'ArrowLeft' || event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            closeFlyout();
+            trigger.focus();
+          }
+        });
+        document.body.append(flyout);
+      }
+      renderFlyoutItems(flyout);
+      positionFlyout(flyout);
+      trigger.setAttribute('aria-expanded', 'true');
+      trigger.dataset.open = 'true';
+      if (focusItem) {
+        const targetBtn =
+          flyout.querySelector<HTMLButtonElement>('.agy-xc-flyout-item[aria-checked="true"]') ||
+          flyout.querySelector<HTMLButtonElement>('.agy-xc-flyout-item');
+        targetBtn?.focus();
+      }
+    };
+    const eStop = (e: Event) => e.stopPropagation();
+
+    trigger.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    trigger.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    trigger.addEventListener('mouseenter', () => openFlyout(false));
+    trigger.addEventListener('mouseleave', scheduleClose);
+    trigger.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (flyout) closeFlyout();
+      else openFlyout(false);
+    });
+    trigger.addEventListener('keydown', (event) => {
+      if (event.key === 'ArrowRight' || event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        event.stopPropagation();
+        openFlyout(true);
+      }
+    });
+    const onMenuMouseOver = (event: MouseEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target || target.closest('.agy-xc-group-trigger')) return;
+      if (target.closest('[role="menuitem"], [role="menuitemradio"], [role="option"]')) closeFlyout();
+    };
+    menu.addEventListener('mouseover', onMenuMouseOver);
+
     const update = () => {
       const query = input.value.trim().toLowerCase();
+      const allItems = items();
+      const activeLabel = getActiveModelLabel();
+      const entries: XingchiEntry[] = [];
+      for (const node of allItems) {
+        const parsed = parseXingchiLabel(node);
+        if (parsed) {
+          entries.push({ node, ...parsed, selected: isItemSelected(node, parsed.fullLabel, activeLabel) });
+        }
+      }
+      currentEntries = entries;
+
+      if (!query && entries.length >= 2) {
+        const groupedNodes = new Set(entries.map((entry) => entry.node));
+        for (const entry of entries) hideNode(entry.node);
+        if (trigger.parentElement !== menu && entries[0].node.parentElement) {
+          entries[0].node.insertAdjacentElement('beforebegin', trigger);
+        }
+        const activeEntry = entries.find((entry) => entry.selected);
+        currentSpan.textContent = activeEntry ? activeEntry.shortLabel : `${entries.length} models`;
+        checkSpan.hidden = !activeEntry;
+        trigger.hidden = false;
+        let matches = 0;
+        for (const node of allItems) {
+          if (groupedNodes.has(node)) continue;
+          if (displays.has(node)) restore(node);
+          if (pickerVisible(node)) matches++;
+        }
+        empty.hidden = matches > 0 || entries.length > 0;
+        if (flyout) {
+          renderFlyoutItems(flyout);
+          positionFlyout(flyout);
+        }
+        return;
+      }
+
+      closeFlyout();
+      trigger.hidden = true;
       let matches = 0;
-      for (const node of items()) {
+      for (const node of allItems) {
         const matched = !query || (node.textContent || '').toLowerCase().includes(query);
         if (matched) {
           if (displays.has(node)) restore(node);
           if (pickerVisible(node)) matches++;
-        } else if (!displays.has(node)) {
-          displays.set(node, {
-            value: node.style.getPropertyValue('display'),
-            priority: node.style.getPropertyPriority('display'),
-          });
-          node.style.setProperty('display', 'none', 'important');
+        } else {
+          hideNode(node);
         }
       }
       const hidden = !query || matches > 0;
       if (empty.hidden !== hidden) empty.hidden = hidden;
     };
-    for (const evt of ['pointerdown', 'mousedown', 'click']) box.addEventListener(evt, (e) => e.stopPropagation());
-    input.addEventListener('input', update);
-    input.addEventListener('keydown', (event) => {
+    if (box) {
+      for (const evt of ['pointerdown', 'mousedown', 'click']) box.addEventListener(evt, (e) => e.stopPropagation());
+    }
+    const onInput = () => update();
+    const onInputKeydown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !input.value) return;
       event.stopPropagation();
       if (event.key === 'Escape') {
@@ -467,19 +717,29 @@ window.addEventListener('DOMContentLoaded', () => {
         if (event.key === 'Enter') first?.click();
         else first?.focus();
       }
-    });
+    };
+    input.addEventListener('input', onInput);
+    input.addEventListener('keydown', onInputKeydown);
+    update();
     pickerSearch = {
       menu,
       update,
       cleanup: () => {
-        for (const node of displays.keys()) restore(node);
-        box.remove();
+        closeFlyout();
+        menu.removeEventListener('mouseover', onMenuMouseOver);
+        input.removeEventListener('input', onInput);
+        input.removeEventListener('keydown', onInputKeydown);
+        trigger.remove();
+        for (const node of Array.from(displays.keys())) restore(node);
+        box?.remove();
         empty.remove();
       },
     };
-    setTimeout(() => {
-      if (box.isConnected && pickerVisible(menu)) input.focus();
-    }, 0);
+    if (box) {
+      setTimeout(() => {
+        if (box.isConnected && pickerVisible(menu)) input.focus();
+      }, 0);
+    }
   }
 
   injectXingchiSection();

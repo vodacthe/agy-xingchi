@@ -166,3 +166,84 @@ describe('Xingchi Settings UI and View Usage popup', () => {
     expect(dom.window.document.querySelector<HTMLElement>('#native-quota')!.hidden).toBe(false);
   });
 });
+
+describe('Xingchi model picker grouping submenu', () => {
+  it('collapses multiple Xingchi items into one expandable Xingchi submenu row and ungroups during search', async () => {
+    const html = `
+      <button data-testid="model-selector-trigger" data-model-label="Xingchi · gpt-6.1-sol">Xingchi · gpt-6.1-sol</button>
+      <div role="menu" data-state="open">
+        <div>Model</div>
+        <button role="menuitem" data-model-label="Gemini 4 Neon Medium">Gemini 4 Neon Medium</button>
+        <button role="menuitem" data-model-label="Orchestrator">Orchestrator Gemini 4 Neon High</button>
+        <button role="menuitem" data-model-label="Xingchi · gpt-6.1-sol">Xingchi · gpt-6.1-sol</button>
+        <button role="menuitem" data-model-label="Xingchi · gpt-6.3-astra">Xingchi · gpt-6.3-astra</button>
+        <button role="menuitem" data-model-label="Xingchi · gpt-5.6">Xingchi · gpt-5.6</button>
+        <button role="menuitem">View Usage</button>
+      </div>
+    `;
+    const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`, {
+      url: 'http://127.0.0.1:54321/workspace',
+      runScripts: 'outside-only',
+      pretendToBeVisual: true,
+    });
+    windows.push(dom);
+    await new Promise<void>((done) => dom.window.addEventListener('DOMContentLoaded', () => done(), { once: true }));
+
+    Object.assign(dom.getInternalVMContext(), {
+      exports: {},
+      require: (name: string) => {
+        if (name !== 'electron') throw new Error(`Unexpected module ${name}`);
+        return { ipcRenderer: { invoke: vi.fn(async () => []) } };
+      },
+      fetch: vi.fn(async () => new Response('{"models":{}}', { headers: { 'content-type': 'application/json' } })),
+    });
+
+    const solBtn = dom.window.document.querySelector<HTMLElement>('[role="menu"] [data-model-label="Xingchi · gpt-6.1-sol"]')!;
+    const astraBtn = dom.window.document.querySelector<HTMLElement>('[role="menu"] [data-model-label="Xingchi · gpt-6.3-astra"]')!;
+    const gpt56Btn = dom.window.document.querySelector<HTMLElement>('[role="menu"] [data-model-label="Xingchi · gpt-5.6"]')!;
+    const astraSpy = vi.fn();
+    astraBtn.addEventListener('click', astraSpy);
+
+    runInContext(customPreloadCode, dom.getInternalVMContext());
+    dom.window.dispatchEvent(new dom.window.Event('DOMContentLoaded'));
+    await settle();
+
+    expect(solBtn.style.display).toBe('none');
+    expect(astraBtn.style.display).toBe('none');
+    expect(gpt56Btn.style.display).toBe('none');
+
+    const groupTrigger = dom.window.document.querySelector<HTMLButtonElement>('[data-testid="agy-xingchi-group-trigger"]')!;
+    expect(groupTrigger).toBeTruthy();
+    expect(groupTrigger.hidden).toBe(false);
+    expect(groupTrigger.textContent).toContain('Xingchi');
+    expect(groupTrigger.textContent).toContain('gpt-6.1-sol');
+    expect(groupTrigger.textContent).toContain('✓');
+
+    groupTrigger.click();
+    const flyout = dom.window.document.querySelector<HTMLElement>('[data-testid="agy-xingchi-flyout"]')!;
+    expect(flyout).toBeTruthy();
+    const flyoutItems = Array.from(flyout.querySelectorAll<HTMLButtonElement>('.agy-xc-flyout-item'));
+    expect(flyoutItems.map((b) => b.dataset.modelLabel)).toEqual([
+      'Xingchi · gpt-6.1-sol',
+      'Xingchi · gpt-6.3-astra',
+      'Xingchi · gpt-5.6',
+    ]);
+
+    flyoutItems[1].click();
+    expect(astraSpy).toHaveBeenCalledTimes(1);
+    expect(dom.window.document.querySelector('[data-testid="agy-xingchi-flyout"]')).toBeNull();
+
+    const searchInput = dom.window.document.querySelector<HTMLInputElement>('.agy-model-search-input')!;
+    searchInput.value = 'astra';
+    searchInput.dispatchEvent(new dom.window.Event('input'));
+    expect(groupTrigger.hidden).toBe(true);
+    expect(astraBtn.style.display).not.toBe('none');
+    expect(gpt56Btn.style.display).toBe('none');
+
+    searchInput.value = '';
+    searchInput.dispatchEvent(new dom.window.Event('input'));
+    expect(groupTrigger.hidden).toBe(false);
+    expect(astraBtn.style.display).toBe('none');
+    expect(gpt56Btn.style.display).toBe('none');
+  });
+});
