@@ -151,7 +151,13 @@ window.addEventListener('DOMContentLoaded', () => {
     }
     return true;
   };
-  const text = (element: HTMLElement) => (element.textContent || '').replace(/[▾▲▼◂▸◀▶]/g, '').replace(/\s+/g, ' ').trim();
+  const text = (element: HTMLElement) => {
+    const clone = element.querySelector('[data-agy-effort-badge]') ? (element.cloneNode(true) as HTMLElement) : element;
+    if (clone !== element) {
+      for (const badge of Array.from(clone.querySelectorAll('[data-agy-effort-badge]'))) badge.remove();
+    }
+    return (clone.textContent || '').replace(/[▾▲▼◂▸◀▶]/g, '').replace(/\s+/g, ' ').trim();
+  };
   const idFrom = (value: unknown): string | undefined => typeof value === 'string' && uuid.test(value) ? value : undefined;
   const composers = () => {
     // Native 2.23 also puts .no-focus-agent-input on the model toolbar itself.

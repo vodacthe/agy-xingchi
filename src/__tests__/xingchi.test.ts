@@ -200,4 +200,91 @@ describe('Xingchi sync and USD budget quota', () => {
     await expect(f.actions['storage:get-model-quota']('models/evil')).rejects.toThrow(/Xingchi/i);
     expect(f.requestJson).not.toHaveBeenCalled();
   });
+
+  it('persists reasoningEffort changes on encrypted Xingchi models without throwing', async () => {
+    const f = setup({
+      'https://api.xingchiapi.com/v1/models': { status: 200, data: { data: [{ id: 'gpt-6.3-astra' }] } },
+      'https://api.xingchiapi.com/v1/usage': { status: 200, data: { remaining: 10, unit: 'USD' } },
+    });
+    // Use real local-gcm: prefix to exercise ModelStore.prepare()'s encrypted-import guard
+    const origEncrypt = f.manager.store.codec.encryptString;
+    const origDecrypt = f.manager.store.codec.decryptString;
+    f.manager.store.codec.encryptString = (v: string) => `local-gcm:${v}`;
+    f.manager.store.codec.decryptString = (v: string) => v.replace(/^local-gcm:/, '');
+    try {
+      await f.actions['storage:sync-xingchi']({ apiKey: 'sk-secret-key' });
+      const before = f.manager.store.read()[0];
+      expect(before.apiKey).toMatch(/^local-gcm:/);
+      expect(before.reasoningEffort).toBe('high');
+
+      const res = (await f.actions['storage:set-xingchi-effort']({ effort: 'medium' })) as {
+        success: boolean;
+        effort: string;
+        updated: number;
+      };
+      expect(res).toEqual({ success: true, effort: 'medium', updated: 1 });
+      const after = f.manager.store.read()[0];
+      expect(after.reasoningEffort).toBe('medium');
+      expect(after.apiKey).toBe(before.apiKey);
+      expect(after.encrypted).toBe(true);
+    } finally {
+      f.manager.store.codec.encryptString = origEncrypt;
+      f.manager.store.codec.decryptString = origDecrypt;
+    }
+  });
+});
+
+describe('Xingchi automatic turn compaction', () => {
+  it('detects session_turn_limit_exceeded and compacts + caches older turns', async () => {
+    const {
+      applyCachedCompaction,
+      clearCompactionCache,
+      compactTurnHistory,
+      countModelTurns,
+      isSessionTurnLimitError,
+    } = await import('../proxy/turnCompaction');
+    clearCompactionCache();
+
+    expect(
+      isSessionTurnLimitError(
+        400,
+        JSON.stringify({
+          error: {
+            message: 'This conversation has reached 105 model turns. Run /compact to continue.',
+            code: 'session_turn_limit_exceeded',
+          },
+        }),
+      ),
+    ).toBe(true);
+    expect(isSessionTurnLimitError(400, '{"error":{"message":"invalid model"}}')).toBe(false);
+
+    const contents: { role: string; parts: { text: string }[] }[] = [];
+    for (let i = 0; i < 60; i++) {
+      contents.push({ role: 'user', parts: [{ text: `User turn ${i}` }] });
+      contents.push({ role: 'model', parts: [{ text: `Model reply ${i}` }] });
+    }
+    const body = { contents };
+    expect(countModelTurns(body.contents)).toBe(60);
+
+    const summarize = vi.fn(async () => '- Summarized early turns 0..24');
+    const compacted = await compactTurnHistory(body, summarize, 20);
+    expect(summarize).toHaveBeenCalledTimes(1);
+    expect(countModelTurns(compacted.contents)).toBeLessThanOrEqual(21);
+    expect(JSON.stringify(compacted.contents[0])).toContain('<CONTEXT_SUMMARY>');
+    expect(JSON.stringify(compacted.contents[0])).toContain('Summarized early turns 0..24');
+    expect(JSON.stringify(compacted.contents[compacted.contents.length - 1])).toContain('Model reply 59');
+
+    // Subsequent turn 61 reuses the cached compaction prefix without calling summarize again
+    const nextTurnBody = {
+      contents: [
+        ...contents,
+        { role: 'user', parts: [{ text: 'User turn 60' }] },
+      ],
+    };
+    const cachedApplied = applyCachedCompaction(nextTurnBody);
+    expect(cachedApplied).not.toBe(nextTurnBody);
+    expect(countModelTurns(cachedApplied.contents)).toBeLessThanOrEqual(21);
+    expect(JSON.stringify(cachedApplied.contents[0])).toContain('Summarized early turns 0..24');
+    expect(JSON.stringify(cachedApplied.contents[cachedApplied.contents.length - 1])).toContain('User turn 60');
+  });
 });

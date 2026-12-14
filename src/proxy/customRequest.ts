@@ -24,6 +24,12 @@ import { detectModelCapabilities } from './modelUtils';
 import { subagentRouting, SubagentRoutingError } from './subagentRouting';
 import { resolveConfiguredSubagentModel } from './subagentModels';
 import { reasoningReplayCache } from './reasoningReplay';
+import {
+  applyCachedCompaction,
+  clearCompactionCache,
+  compactTurnHistory,
+  isSessionTurnLimitError,
+} from './turnCompaction';
 
 const circuits = new CircuitBreaker();
 const controllers = new Set<AbortController>();
@@ -60,6 +66,115 @@ export function getProxyMetrics() {
 export function stopCustomRequests(): void {
   for (const controller of controllers) controller.abort();
   reasoningReplayCache.clear();
+  clearCompactionCache();
+}
+
+async function summarizeViaUpstream(
+  url: URL,
+  headers: registry.ProviderHeaders,
+  model: CustomModel,
+  externalName: string,
+  format: ReturnType<typeof resolveApiFormat>,
+  transcript: string,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  if (signal.aborted) return undefined;
+  const prompt =
+    'Summarize this earlier conversation history concisely so an assistant can seamlessly continue the work. ' +
+    'Preserve: user goals, key decisions, modified file paths, resolved bugs, and remaining open tasks. ' +
+    'Output plain concise bullet points only.\n\n' +
+    transcript;
+  const payload =
+    format === 'responses'
+      ? {
+          model: externalName,
+          store: false,
+          stream: true,
+          reasoning: { effort: 'low' },
+          input: [{ type: 'message', role: 'user', content: prompt }],
+        }
+      : format === 'anthropic'
+        ? {
+            model: externalName,
+            max_tokens: 1500,
+            stream: false,
+            messages: [{ role: 'user', content: prompt }],
+          }
+        : {
+            model: externalName,
+            stream: false,
+            max_tokens: 1500,
+            messages: [{ role: 'user', content: prompt }],
+          };
+  return await new Promise<string | undefined>((resolve) => {
+    let settled = false;
+    const done = (value?: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      req.destroy();
+      resolve(value?.trim() || undefined);
+    };
+    const req = (url.protocol === 'https:' ? https : http).request(
+      url,
+      { method: 'POST', headers, rejectUnauthorized: !model.allowUnauthorized },
+      (upstream) => {
+        if ((upstream.statusCode || 500) < 200 || (upstream.statusCode || 500) >= 300) {
+          upstream.resume();
+          done(undefined);
+          return;
+        }
+        const isSse = String(upstream.headers['content-type']).includes('text/event-stream');
+        const chunks: Buffer[] = [];
+        let size = 0;
+        upstream.on('data', (chunk: Buffer) => {
+          size += chunk.length;
+          if (size <= 512 * 1024) chunks.push(chunk);
+        });
+        upstream.on('end', () => {
+          const raw = Buffer.concat(chunks).toString('utf8');
+          if (!isSse) {
+            try {
+              const parsed = JSON.parse(raw) as Record<string, any>;
+              const text =
+                parsed?.choices?.[0]?.message?.content ||
+                parsed?.output_text ||
+                (Array.isArray(parsed?.content)
+                  ? parsed.content.map((part: { text?: string }) => part?.text || '').join('')
+                  : '');
+              done(typeof text === 'string' ? text : undefined);
+            } catch {
+              done(undefined);
+            }
+            return;
+          }
+          let out = '';
+          for (const line of raw.split(/\r?\n/)) {
+            if (!line.startsWith('data:')) continue;
+            const data = line.slice(5).trim();
+            if (!data || data === '[DONE]') continue;
+            try {
+              const evt = JSON.parse(data) as Record<string, any>;
+              if (evt.type === 'response.output_text.delta' && typeof evt.delta === 'string') out += evt.delta;
+              else if (typeof evt.choices?.[0]?.delta?.content === 'string') out += evt.choices[0].delta.content;
+              else if (evt.type === 'content_block_delta' && typeof evt.delta?.text === 'string') out += evt.delta.text;
+            } catch {
+              // ignore malformed SSE chunks
+            }
+          }
+          done(out);
+        });
+        upstream.on('error', () => done(undefined));
+      },
+    );
+    const onAbort = () => done(undefined);
+    const timer = setTimeout(() => done(undefined), 25_000);
+    timer.unref();
+    signal.addEventListener('abort', onAbort, { once: true });
+    req.on('error', () => done(undefined));
+    req.end(JSON.stringify(payload));
+  });
 }
 
 class UpstreamError extends Error {
@@ -346,6 +461,9 @@ export async function runCustomModelRequest(
       if (modelIndex > 0) counts.fallbacks += 1;
       let modelFailed = false;
       const retries = kind === 'generation-test' ? 0 : Math.min(5, Math.max(0, model.maxRetries ?? 3));
+      const isXingchiModel = model.provider === 'xingchi' || isXingchiUrl(model.apiUrl);
+      let activeOriginalBody = isXingchiModel ? applyCachedCompaction(originalBody) : originalBody;
+      let turnCompacted = false;
 
       for (let attempt = 0; attempt <= retries; attempt++) {
         const stateKey = randomUUID();
@@ -381,7 +499,7 @@ export async function runCustomModelRequest(
           let url: URL;
           let headers: registry.ProviderHeaders;
           try {
-            const requestedOutput = Number(originalBody.generationConfig?.maxOutputTokens) || 0;
+            const requestedOutput = Number(activeOriginalBody.generationConfig?.maxOutputTokens) || 0;
             const outputBudget =
               model.maxOutputTokens ??
               (requestedOutput
@@ -391,8 +509,8 @@ export async function runCustomModelRequest(
                   : 0);
             const history =
               format === 'openai' || format === 'responses'
-                ? reasoningReplayCache.restore(originalBody, model)
-                : originalBody;
+                ? reasoningReplayCache.restore(activeOriginalBody, model)
+                : activeOriginalBody;
             const prompted = appendModelSystemPrompt(history, model.systemPrompt);
             const guardedBody = omitUnsupportedToolImages(prompted, detectModelCapabilities(model).supportsImages);
             const body = trimContext(guardedBody, model.contextWindow, outputBudget);
@@ -458,6 +576,17 @@ export async function runCustomModelRequest(
             const retryAfter = parseRetryAfter(upstream.headers['retry-after']);
             const hint = status === 400 || status === 422 ? toolSchemaErrorHint(errorBody) : '';
             upstream.destroy();
+            if (xingchi && !turnCompacted && isSessionTurnLimitError(status, errorBody) && !signal.aborted) {
+              turnCompacted = true;
+              const compacted = await compactTurnHistory(activeOriginalBody, (transcript) =>
+                summarizeViaUpstream(url, headers, model, externalName, format, transcript, signal),
+              );
+              if (compacted !== activeOriginalBody) {
+                activeOriginalBody = compacted;
+                attempt -= 1;
+                continue;
+              }
+            }
             const xingchiMessage = xingchi ? classifyXingchiError(status, errorBody) : undefined;
             if (xingchiMessage) {
               throw new UpstreamError(xingchiMessage, status, false, 0, false);

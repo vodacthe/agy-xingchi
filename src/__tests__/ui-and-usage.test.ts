@@ -170,7 +170,7 @@ describe('Xingchi Settings UI and View Usage popup', () => {
 describe('Xingchi model picker grouping submenu', () => {
   it('collapses multiple Xingchi items into one expandable Xingchi submenu row and ungroups during search', async () => {
     const html = `
-      <button data-testid="model-selector-trigger" data-model-label="Xingchi · gpt-6.1-sol">Xingchi · gpt-6.1-sol</button>
+      <button data-testid="model-selector-trigger" data-model-label="Xingchi · gpt-6.1-sol"><span>Xingchi · gpt-6.1-sol</span><svg id="chevron"></svg></button>
       <div role="menu" data-state="open">
         <div>Model</div>
         <button role="menuitem" data-model-label="Gemini 4 Neon Medium">Gemini 4 Neon Medium</button>
@@ -237,6 +237,11 @@ describe('Xingchi model picker grouping submenu', () => {
     expect(groupTrigger.textContent).toContain('gpt-6.1-sol');
     expect(groupTrigger.textContent).toContain('✓');
 
+    const triggerBtn = dom.window.document.querySelector<HTMLElement>('[data-testid="model-selector-trigger"]')!;
+    const triggerBadge = () => triggerBtn.querySelector<HTMLElement>('[data-agy-effort-badge]');
+    expect(triggerBadge()?.textContent).toBe(' · high');
+    expect(triggerBadge()?.nextElementSibling?.id).toBe('chevron');
+
     groupTrigger.click();
     const flyout = dom.window.document.querySelector<HTMLElement>('[data-testid="agy-xingchi-flyout"]')!;
     expect(flyout).toBeTruthy();
@@ -246,6 +251,8 @@ describe('Xingchi model picker grouping submenu', () => {
     await settle();
     expect(invoke).toHaveBeenCalledWith('storage:set-xingchi-effort', { effort: 'medium' });
     expect(mediumPill.getAttribute('aria-pressed')).toBe('true');
+    expect(triggerBadge()?.textContent).toBe(' · medium');
+    expect(groupTrigger.textContent).toContain('gpt-6.1-sol · medium');
 
     const flyoutItems = Array.from(flyout.querySelectorAll<HTMLButtonElement>('.agy-xc-flyout-item'));
     expect(flyoutItems.map((b) => b.dataset.modelLabel)).toEqual([
@@ -280,5 +287,10 @@ describe('Xingchi model picker grouping submenu', () => {
       expect(detail?.textContent).toContain('HTTP 403');
       expect(detail?.textContent).toContain('client_not_allowed');
     });
+
+    // Switching to a non-Xingchi model removes the effort badge from the composer trigger
+    triggerBtn.setAttribute('data-model-label', 'Gemini 4 Neon');
+    triggerBtn.querySelector('span')!.textContent = 'Gemini 4 Neon';
+    await vi.waitFor(() => expect(triggerBadge()).toBeNull());
   });
 });

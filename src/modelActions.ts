@@ -73,7 +73,7 @@ export function createModelActions(
       const req = (input || {}) as { effort?: string; name?: string };
       const allowed = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
       if (!req.effort || !allowed.has(req.effort)) throw new Error('Invalid reasoning effort.');
-      const saved = manager.store.read();
+      const saved = manager.store.list();
       let updated = 0;
       for (const model of saved) {
         if (model.provider !== 'xingchi') continue;

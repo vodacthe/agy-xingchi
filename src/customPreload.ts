@@ -66,6 +66,10 @@ const storageAPI = {
 
 window.addEventListener('DOMContentLoaded', () => {
   let renderVersion = 0;
+  let currentEffort = 'high';
+  let effortVersion = 0;
+  let effortLoaded = false;
+  let effortLoading = false;
 
   const element = <K extends keyof HTMLElementTagNameMap>(
     tag: K,
@@ -166,6 +170,7 @@ window.addEventListener('DOMContentLoaded', () => {
       .agy-xc-effort-pill{padding:2px 6px;border-radius:5px;border:1px solid rgba(128,128,128,.32);background:transparent;color:inherit;font:inherit;font-size:11px;cursor:pointer;line-height:1.3}
       .agy-xc-effort-pill:hover{background:rgba(128,128,128,.16)}
       .agy-xc-effort-pill[aria-pressed="true"]{background:#2563eb;border-color:#2563eb;color:#fff}
+      .agy-xc-trigger-effort{opacity:.72;font-weight:400;white-space:nowrap}
       .agy-xc-error-detail{margin-top:6px;padding:6px 8px;border-radius:6px;border:1px solid rgba(248,113,113,.35);background:rgba(248,113,113,.08);color:#fca5a5;font-size:12px;line-height:1.45;white-space:pre-wrap;word-break:break-word}
     `;
     document.head.append(style);
@@ -222,7 +227,11 @@ window.addEventListener('DOMContentLoaded', () => {
         try {
           const res = await storageAPI.setXingchiEffort({ effort: rowEffort.value, name: model.name });
           if (!res?.success) throw new Error(res?.error || 'Could not update effort.');
+          effortVersion++;
+          currentEffort = rowEffort.value;
+          effortLoaded = true;
           customModelsCache.ts = 0;
+          syncTriggerEffortBadge();
           setStatus(rowStatus, `Reasoning effort set to ${rowEffort.value}.`);
         } catch (error) {
           setStatus(rowStatus, error instanceof Error ? error.message : String(error), true);
@@ -411,6 +420,85 @@ window.addEventListener('DOMContentLoaded', () => {
     void renderModels();
   }
 
+  const getTriggerBaseLabel = (btn: HTMLElement | null): string => {
+    if (!btn) return '';
+    const attr = btn.getAttribute('data-model-label');
+    if (attr) return attr.replace(/\s+/g, ' ').trim();
+    const clone = btn.querySelector('[data-agy-effort-badge]') ? (btn.cloneNode(true) as HTMLElement) : btn;
+    if (clone !== btn) {
+      for (const badge of Array.from(clone.querySelectorAll('[data-agy-effort-badge]'))) badge.remove();
+    }
+    return (clone.textContent || '').replace(/[▾▲▼◂▸◀▶⌄]/g, '').replace(/\s+/g, ' ').trim();
+  };
+
+  const syncEffortPillsInDom = (): void => {
+    for (const pill of Array.from(document.querySelectorAll<HTMLButtonElement>('.agy-xc-effort-pill'))) {
+      pill.setAttribute('aria-pressed', pill.dataset.effort === currentEffort ? 'true' : 'false');
+    }
+  };
+
+  const refreshEffortState = async (): Promise<void> => {
+    if (effortLoading) return;
+    effortLoading = true;
+    const version = ++effortVersion;
+    try {
+      const models = await storageAPI.getCustomModels();
+      if (version !== effortVersion) return;
+      customModelsCache.models = models.filter((m) => m.enabled !== false);
+      customModelsCache.ts = Date.now();
+      const triggerBtn = document.querySelector<HTMLElement>('[data-testid="model-selector-trigger"]');
+      const activeLabel = getTriggerBaseLabel(triggerBtn).toLowerCase();
+      const matched =
+        models.find((m) => (m.displayName || '').toLowerCase() === activeLabel) ||
+        models.find((m) => m.provider === 'xingchi' && m.enabled !== false);
+      if (matched?.reasoningEffort) currentEffort = matched.reasoningEffort;
+      effortLoaded = true;
+      syncEffortPillsInDom();
+      syncTriggerEffortBadge();
+      if (pickerSearch) pickerSearch.update();
+    } catch {
+      /* ignore */
+    } finally {
+      effortLoading = false;
+    }
+  };
+
+  function syncTriggerEffortBadge(): void {
+    const triggers = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        '[data-testid="model-selector-trigger"], button[aria-label*="Select model" i], button[aria-label*="Choose model" i], button[aria-label*="Switch model" i]',
+      ),
+    );
+    let sawXingchi = false;
+    for (const btn of triggers) {
+      const baseLabel = getTriggerBaseLabel(btn);
+      const isXingchi = /^xingchi\s*·\s*.+$/i.test(baseLabel);
+      const existing = btn.querySelector<HTMLElement>('[data-agy-effort-badge]');
+      if (!isXingchi) {
+        existing?.remove();
+        continue;
+      }
+      sawXingchi = true;
+      installStyles();
+      const badgeText = ` · ${currentEffort}`;
+      if (existing) {
+        if (existing.textContent !== badgeText) existing.textContent = badgeText;
+        continue;
+      }
+      const badge = element('span', 'agy-xc-trigger-effort', badgeText);
+      badge.dataset.agyEffortBadge = '';
+      const children = Array.from(btn.children);
+      const trailingIcon = [...children]
+        .reverse()
+        .find((child) => child.tagName.toLowerCase() === 'svg' || (child.querySelector('svg') && !(child.textContent || '').trim()));
+      if (trailingIcon) trailingIcon.before(badge);
+      else btn.append(badge);
+    }
+    if (sawXingchi && !effortLoaded && !effortLoading) {
+      void refreshEffortState();
+    }
+  }
+
   let pickerSearch: { menu: HTMLElement; update: () => void; cleanup: () => void } | undefined;
   function pickerVisible(menu: HTMLElement): boolean {
     if (!menu.isConnected) return false;
@@ -498,7 +586,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
     const getActiveModelLabel = (): string => {
       const btn = document.querySelector<HTMLElement>('[data-testid="model-selector-trigger"]');
-      return (btn?.getAttribute('data-model-label') || btn?.textContent || '').trim();
+      return getTriggerBaseLabel(btn);
     };
     const parseXingchiLabel = (node: HTMLElement): { fullLabel: string; shortLabel: string } | null => {
       const fullLabel = (node.getAttribute('data-model-label') || node.textContent || '').replace(/\s+/g, ' ').trim();
@@ -570,29 +658,6 @@ window.addEventListener('DOMContentLoaded', () => {
       panel.style.left = `${Math.round(left)}px`;
       panel.style.top = `${Math.round(top)}px`;
     };
-    let currentEffort = 'high';
-    let effortVersion = 0;
-    const refreshEffortState = async () => {
-      const version = ++effortVersion;
-      try {
-        const models = await storageAPI.getCustomModels();
-        if (version !== effortVersion) return;
-        customModelsCache.models = models.filter((m) => m.enabled !== false);
-        customModelsCache.ts = Date.now();
-        const activeLabel = getActiveModelLabel().toLowerCase();
-        const matched =
-          models.find((m) => (m.displayName || '').toLowerCase() === activeLabel) ||
-          models.find((m) => m.provider === 'xingchi' && m.enabled !== false);
-        if (matched?.reasoningEffort) currentEffort = matched.reasoningEffort;
-        if (flyout) {
-          for (const pill of Array.from(flyout.querySelectorAll<HTMLButtonElement>('.agy-xc-effort-pill'))) {
-            pill.setAttribute('aria-pressed', pill.dataset.effort === currentEffort ? 'true' : 'false');
-          }
-        }
-      } catch {
-        /* ignore */
-      }
-    };
     const renderFlyoutItems = (panel: HTMLElement) => {
       panel.replaceChildren();
       const effortBar = element('div', 'agy-xc-effort-bar');
@@ -614,16 +679,23 @@ window.addEventListener('DOMContentLoaded', () => {
         pill.addEventListener('click', async (e) => {
           e.preventDefault();
           e.stopPropagation();
+          const previousEffort = currentEffort;
           effortVersion++;
           currentEffort = val;
-          for (const other of Array.from(effortBar.querySelectorAll<HTMLButtonElement>('.agy-xc-effort-pill'))) {
-            other.setAttribute('aria-pressed', other.dataset.effort === val ? 'true' : 'false');
-          }
+          effortLoaded = true;
+          syncEffortPillsInDom();
+          syncTriggerEffortBadge();
+          update();
           try {
-            await storageAPI.setXingchiEffort({ effort: val });
+            const res = await storageAPI.setXingchiEffort({ effort: val });
+            if (!res?.success) throw new Error(res?.error || 'Failed to update effort');
             customModelsCache.ts = 0;
           } catch {
-            /* ignore */
+            effortVersion++;
+            currentEffort = previousEffort;
+            syncEffortPillsInDom();
+            syncTriggerEffortBadge();
+            update();
           }
         });
         effortBar.append(pill);
@@ -760,10 +832,10 @@ window.addEventListener('DOMContentLoaded', () => {
         }
         const activeEntry = entries.find((entry) => entry.selected);
         currentSpan.textContent = activeEntry
-          ? activeEntry.shortLabel
+          ? `${activeEntry.shortLabel} · ${currentEffort}`
           : entries.length === 1
-            ? entries[0].shortLabel
-            : `${entries.length} models`;
+            ? `${entries[0].shortLabel} · ${currentEffort}`
+            : `${entries.length} models · ${currentEffort}`;
         checkSpan.hidden = !activeEntry;
         trigger.hidden = false;
         let matches = 0;
@@ -881,6 +953,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   injectXingchiSection();
   if (document.body) {
+    syncTriggerEffortBadge();
     checkModelPickerSearch();
     annotateAgentErrors();
     let pending: ReturnType<typeof setTimeout> | undefined;
@@ -889,6 +962,7 @@ window.addEventListener('DOMContentLoaded', () => {
       pending = setTimeout(() => {
         pending = undefined;
         injectXingchiSection();
+        syncTriggerEffortBadge();
         checkModelPickerSearch();
         annotateAgentErrors();
       }, 150);
@@ -898,7 +972,7 @@ window.addEventListener('DOMContentLoaded', () => {
       subtree: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ['hidden', 'aria-hidden', 'class', 'style', 'data-state'],
+      attributeFilter: ['hidden', 'aria-hidden', 'class', 'style', 'data-state', 'data-model-label'],
     });
     window.addEventListener(
       'pagehide',

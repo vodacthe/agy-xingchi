@@ -355,7 +355,7 @@ export async function runCli(argv = process.argv.slice(2)) {
       throw new Error('Usage: agy-xingchi effort <none|low|medium|high|xhigh> [model-id]');
     }
     const manager = loadManager(opts.dataDir);
-    const saved = manager.store.read();
+    const saved = manager.store.list();
     let updated = 0;
     for (const model of saved) {
       if (model.provider !== 'xingchi') continue;
