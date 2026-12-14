@@ -2,8 +2,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as asar from '@electron/asar';
-import { deploy, REQUIRED_BUILD_FILES } from '../../scripts/deploy.mjs';
+import { deploy, REQUIRED_BUILD_FILES, walk } from '../../scripts/deploy.mjs';
 import { configureIde, inspectIde } from '../../scripts/ide.mjs';
 import { applyCliEnv, restoreCliEnv, updateRcBlock } from '../../scripts/cli-env.mjs';
 
@@ -19,6 +20,15 @@ function mkTmp(prefix: string) {
 }
 
 describe('Desktop ASAR deployment and rollback', () => {
+  it('lists every compiled dist/*.js module in REQUIRED_BUILD_FILES', () => {
+    const distDir = fileURLToPath(new URL('../../dist', import.meta.url));
+    const actualJs = walk(distDir)
+      .filter(({ name, stat }) => stat.isFile() && name.endsWith('.js'))
+      .map(({ name }) => name)
+      .sort();
+    expect([...REQUIRED_BUILD_FILES].sort()).toEqual(actualJs);
+  });
+
   it('checks, applies, and restores a synthetic Antigravity Desktop app.asar cleanly', async () => {
     const root = mkTmp('agy-xc-desktop-');
     const resources = path.join(root, 'resources');

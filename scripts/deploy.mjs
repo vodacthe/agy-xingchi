@@ -49,6 +49,7 @@ export const REQUIRED_BUILD_FILES = [
   'proxy/shared.js',
   'proxy/subagentModels.js',
   'proxy/subagentRouting.js',
+  'proxy/turnCompaction.js',
   'proxy/translators/anthropic.js',
   'proxy/translators/images.js',
   'proxy/translators/openai.js',
