@@ -66,6 +66,8 @@ export function createModelActions(
       return { success: true };
     },
     'storage:sync-xingchi': (input) => manager.syncXingchi((input || {}) as { apiKey?: string; models?: string[] }),
+    'storage:add-xingchi-model': (input) =>
+      manager.addXingchiModel(input as Parameters<typeof manager.addXingchiModel>[0]),
     'storage:get-model-quota': (name?: string) => manager.getModelQuota(typeof name === 'string' ? name : undefined),
     'storage:test-model-connection': manager.testModel,
     'storage:test-model-generation': manager.testGeneration,

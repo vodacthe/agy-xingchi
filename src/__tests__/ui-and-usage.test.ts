@@ -49,6 +49,19 @@ describe('Xingchi Settings UI and View Usage popup', () => {
         });
         return { success: true, count: 1, quota: { remaining: 75, used: 25, limit: 100, unit: 'USD', source: 'budget' } };
       },
+      'storage:add-xingchi-model': (input) => {
+        models.push({
+          name: `models/xingchi/${input.modelId}`,
+          displayName: `Xingchi · ${input.modelId}`,
+          provider: 'xingchi',
+          apiUrl: 'https://api.xingchiapi.com/v1',
+          apiFormat: input.apiFormat,
+          apiKey: '********',
+          externalModelName: input.modelId,
+          enabled: true,
+        });
+        return { success: true };
+      },
       'storage:get-model-quota': () => ({ success: true, quota: { remaining: 74.5, unit: 'USD', source: 'balance' } }),
       'storage:test-model-connection': () => ({ success: true, message: 'Connected' }),
       'storage:test-model-generation': () => ({ success: true, message: 'OK (10 ms)' }),
@@ -84,6 +97,24 @@ describe('Xingchi Settings UI and View Usage popup', () => {
     expect(section.querySelector('[data-model-name="models/xingchi/gpt-6.1-sol"] [role="status"]')!.textContent).toBe(
       'Balance remaining: $74.50 USD',
     );
+
+    const modelIdInput = dom.window.document.getElementById('agy-xingchi-model-id') as HTMLInputElement;
+    const formatSelect = dom.window.document.getElementById('agy-xingchi-format') as HTMLSelectElement;
+    const effortSelect = dom.window.document.getElementById('agy-xingchi-effort') as HTMLSelectElement;
+    modelIdInput.value = 'gpt-6.3-astra';
+    formatSelect.value = 'responses';
+    effortSelect.value = 'medium';
+    const addBtn = [...section.querySelectorAll('button')].find((b) => b.textContent === 'Add model')!;
+    addBtn.click();
+    await settle();
+    await settle();
+    expect(invoke).toHaveBeenCalledWith('storage:add-xingchi-model', {
+      modelId: 'gpt-6.3-astra',
+      apiFormat: 'responses',
+      reasoningEffort: 'medium',
+    });
+    expect(modelIdInput.value).toBe('');
+    expect(section.textContent).toContain('Xingchi · gpt-6.3-astra');
   });
 
   it('replaces native Google View Usage popup with selected Xingchi USD budget and restores cleanly', async () => {

@@ -1,14 +1,16 @@
 import * as http from 'node:http';
 import * as https from 'node:https';
 import { ModelStore, ModelEntry, SecretCodec, decodeSecret, isMaskedSecret, redactModel } from './modelStore';
-import { PROVIDERS, resolveApiFormat } from './providers';
+import { PROVIDERS, resolveApiFormat, type ApiFormat } from './providers';
 import { runGenerationProbe } from './generationProbe';
 import type { CustomModel } from './proxy';
 import {
   XINGCHI_API_URL,
+  buildXingchiModel,
   buildXingchiModels,
   fetchXingchiModels,
   fetchXingchiQuota,
+  formatXingchiDisplayName,
   inferXingchiApiFormat,
   isXingchiUrl,
   type DiscoveredXingchiModel,
@@ -219,6 +221,19 @@ export function createModelManager(
       const xingchiEntries = buildXingchiModels(apiKey, discovered).map((entry) => {
         const previous = existingByExternal.get(entry.externalModelName);
         if (!previous) return entry;
+        let customHeaders: Record<string, string> | undefined;
+        if (previous.customHeaders && typeof previous.customHeaders === 'object') {
+          try {
+            customHeaders = Object.fromEntries(
+              Object.entries(previous.customHeaders).map(([key, value]) => [
+                key,
+                previous.encryptedHeaders ? decodeSecret(String(value), codec) : String(value),
+              ]),
+            );
+          } catch {
+            // Skip unreadable headers across runtimes.
+          }
+        }
         return {
           ...entry,
           enabled: previous.enabled ?? true,
@@ -227,6 +242,7 @@ export function createModelManager(
           ...(previous.reasoningEffort ? { reasoningEffort: previous.reasoningEffort } : {}),
           ...(previous.contextWindow ? { contextWindow: previous.contextWindow } : {}),
           ...(previous.maxOutputTokens ? { maxOutputTokens: previous.maxOutputTokens } : {}),
+          ...(customHeaders && Object.keys(customHeaders).length ? { customHeaders } : {}),
         };
       });
 
@@ -245,6 +261,40 @@ export function createModelManager(
         models: xingchiEntries.map(redactModel),
         ...(quota ? { quota } : {}),
       };
+    },
+    addXingchiModel(input: {
+      modelId: string;
+      displayName?: string;
+      apiFormat?: ApiFormat;
+      reasoningEffort?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+      apiKey?: string;
+    }) {
+      const modelId = typeof input?.modelId === 'string' ? input.modelId.replace(/^models\//, '').trim() : '';
+      if (!modelId) throw new Error('Enter a model ID');
+      const apiKey = resolveXingchiKey(input?.apiKey);
+      const apiFormat = input?.apiFormat || inferXingchiApiFormat(modelId);
+      const supportsThinking =
+        apiFormat === 'responses' ||
+        /(?:thinking|reason|claude-3-7|claude-sonnet-4|claude-opus-4|deepseek-r1)/i.test(modelId);
+      const entry = buildXingchiModel(
+        apiKey,
+        {
+          id: modelId,
+          displayName: formatXingchiDisplayName(modelId),
+          apiFormat,
+          supportsVision: true,
+          supportsThinking,
+          ...(input?.reasoningEffort
+            ? {}
+            : supportsThinking && apiFormat === 'responses'
+              ? { reasoningEffort: 'high' }
+              : {}),
+        },
+        input?.displayName,
+      );
+      if (input?.reasoningEffort) entry.reasoningEffort = input.reasoningEffort;
+      store.save(entry);
+      return { success: true, model: redactModel(entry) };
     },
     async getModelQuota(name?: string) {
       const entries = store.read();

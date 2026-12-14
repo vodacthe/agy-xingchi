@@ -41,8 +41,8 @@ export function isXingchiUrl(apiUrl: string): boolean {
 export function inferXingchiApiFormat(modelId: string): ApiFormat {
   const id = modelId.trim().toLowerCase();
   if (/^claude\b/.test(id)) return 'anthropic';
-  if (/^(?:gpt-(?:[5-9]|\d{2,})|o[1-9]|codex)/.test(id)) return 'responses';
-  return 'openai';
+  // Xingchi disabled /v1/chat/completions; non-Claude models route through /v1/responses.
+  return 'responses';
 }
 
 export function formatXingchiDisplayName(modelId: string): string {
@@ -154,10 +154,14 @@ export async function fetchXingchiQuota(apiKey: string, requestJson: JsonRequest
   return parseXingchiQuotaResponse(response.data);
 }
 
-export function buildXingchiModels(apiKey: string, discovered: DiscoveredXingchiModel[]): ModelEntry[] {
-  return discovered.map((item) => ({
+export function buildXingchiModel(
+  apiKey: string,
+  item: DiscoveredXingchiModel,
+  displayNameOverride?: string,
+): ModelEntry {
+  return {
     name: xingchiSlug(item.id),
-    displayName: item.displayName,
+    displayName: displayNameOverride?.trim() || item.displayName,
     description: `XingchiAPI (${item.apiFormat})`,
     provider: 'xingchi',
     apiFormat: item.apiFormat,
@@ -169,5 +173,9 @@ export function buildXingchiModels(apiKey: string, discovered: DiscoveredXingchi
     supportsVision: item.supportsVision,
     supportsThinking: item.supportsThinking,
     ...(item.reasoningEffort ? { reasoningEffort: item.reasoningEffort } : {}),
-  }));
+  };
+}
+
+export function buildXingchiModels(apiKey: string, discovered: DiscoveredXingchiModel[]): ModelEntry[] {
+  return discovered.map((item) => buildXingchiModel(apiKey, item));
 }

@@ -111,6 +111,19 @@ describe('Responses streaming generation probe', () => {
     });
     expect(result.success).toBe(false);
   });
+
+  it('classifies Xingchi 403 client_not_allowed and 400 chat_completions_disabled cleanly without leaking raw body', async () => {
+    const { classifyXingchiError } = await import('../proxy/customRequest');
+    const cna = classifyXingchiError(403, JSON.stringify({ error: { code: 'client_not_allowed', message: 'secret-body' } }));
+    expect(cna).toContain('HTTP 403 client_not_allowed');
+    expect(cna).not.toContain('secret-body');
+
+    const ccd = classifyXingchiError(400, JSON.stringify({ error: { code: 'chat_completions_disabled', message: 'secret-body' } }));
+    expect(ccd).toContain('responses');
+    expect(ccd).not.toContain('secret-body');
+
+    expect(classifyXingchiError(429, '{}')).toBeUndefined();
+  });
 });
 
 describe('cross-runtime local-gcm encryption and clean empty config', () => {

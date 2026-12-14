@@ -43,6 +43,13 @@ const storageAPI = {
     ipcRenderer.invoke('storage:save-custom-model', model),
   deleteCustomModel: (name: string): Promise<ActionResult> => ipcRenderer.invoke('storage:delete-custom-model', name),
   syncXingchi: (input: { apiKey?: string }): Promise<ActionResult> => ipcRenderer.invoke('storage:sync-xingchi', input),
+  addXingchiModel: (input: {
+    modelId: string;
+    displayName?: string;
+    apiFormat?: string;
+    reasoningEffort?: string;
+    apiKey?: string;
+  }): Promise<ActionResult> => ipcRenderer.invoke('storage:add-xingchi-model', input),
   getModelQuota: (name?: string): Promise<ActionResult> => ipcRenderer.invoke('storage:get-model-quota', name),
   testModelConnection: (model: Partial<CustomModelEntry>): Promise<ActionResult> =>
     ipcRenderer.invoke('storage:test-model-connection', model),
@@ -121,6 +128,7 @@ window.addEventListener('DOMContentLoaded', () => {
       .agy-xc-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}
       .agy-xc-keybar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
       .agy-xc-input{flex:1;min-width:220px;padding:7px 10px;border-radius:6px;border:1px solid rgba(128,128,128,.35);background:transparent;color:inherit}
+      .agy-xc-select{padding:7px 8px;border-radius:6px;border:1px solid rgba(128,128,128,.35);background:transparent;color:inherit;font-size:12px}
       .agy-btn{padding:6px 11px;border-radius:6px;border:1px solid rgba(128,128,128,.35);background:transparent;color:inherit;cursor:pointer;font-size:12px}
       .agy-btn.agy-primary{background:#2563eb;border-color:#2563eb;color:#fff}
       .agy-btn:disabled{opacity:.5;cursor:wait}
@@ -297,9 +305,61 @@ window.addEventListener('DOMContentLoaded', () => {
     );
     keyBar.append(keyInput, syncBtn);
 
+    const addBar = element('div', 'agy-xc-keybar');
+    const modelInput = element('input', 'agy-xc-input');
+    modelInput.id = 'agy-xingchi-model-id';
+    modelInput.type = 'text';
+    modelInput.placeholder = 'Add model ID (e.g. gpt-6.3-astra, gpt-6.1-sol)';
+    modelInput.setAttribute('aria-label', 'Model ID');
+
+    const formatSelect = element('select', 'agy-xc-select');
+    formatSelect.id = 'agy-xingchi-format';
+    formatSelect.setAttribute('aria-label', 'API Format');
+    for (const [val, label] of [
+      ['responses', 'Responses'],
+      ['anthropic', 'Anthropic'],
+      ['openai', 'OpenAI Chat'],
+    ]) {
+      const opt = element('option', '', label);
+      opt.value = val;
+      formatSelect.append(opt);
+    }
+
+    const effortSelect = element('select', 'agy-xc-select');
+    effortSelect.id = 'agy-xingchi-effort';
+    effortSelect.setAttribute('aria-label', 'Reasoning Effort');
+    for (const val of ['high', 'medium', 'low', 'none']) {
+      const opt = element('option', '', `effort: ${val}`);
+      opt.value = val;
+      effortSelect.append(opt);
+    }
+
+    const addBtn = actionButton(
+      'Add model',
+      async () => {
+        const modelId = modelInput.value.trim();
+        if (!modelId) throw new Error('Enter a model ID');
+        const key = keyInput.value.trim();
+        setStatus(status, `Adding ${modelId}…`);
+        const res = await storageAPI.addXingchiModel({
+          modelId,
+          apiFormat: formatSelect.value,
+          reasoningEffort: effortSelect.value,
+          ...(key ? { apiKey: key } : {}),
+        });
+        if (!res?.success) throw new Error(res?.error || 'Could not add model.');
+        modelInput.value = '';
+        customModelsCache.ts = 0;
+        setStatus(status, `Added ${modelId}.`);
+        await renderModels();
+      },
+      status,
+    );
+    addBar.append(modelInput, formatSelect, effortSelect, addBtn);
+
     const list = element('div');
     list.id = 'agy-xingchi-list';
-    section.append(head, keyBar, status, list);
+    section.append(head, keyBar, addBar, status, list);
     mount.append(section);
     void renderModels();
   }

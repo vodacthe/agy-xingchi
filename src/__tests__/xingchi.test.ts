@@ -35,12 +35,12 @@ describe('Xingchi origin and format inference', () => {
     expect(isXingchiUrl('https://user:pass@api.xingchiapi.com/v1')).toBe(false);
   });
 
-  it('infers responses for GPT-5+/o-series/codex, anthropic for Claude, openai otherwise', () => {
+  it('infers anthropic for Claude and defaults non-Claude Xingchi models to responses', () => {
     expect(inferXingchiApiFormat('gpt-6.1-sol')).toBe('responses');
     expect(inferXingchiApiFormat('gpt-5.2')).toBe('responses');
     expect(inferXingchiApiFormat('o3-pro')).toBe('responses');
     expect(inferXingchiApiFormat('claude-opus-4-6')).toBe('anthropic');
-    expect(inferXingchiApiFormat('deepseek-r1')).toBe('openai');
+    expect(inferXingchiApiFormat('deepseek-r1')).toBe('responses');
   });
 });
 
@@ -150,6 +150,41 @@ describe('Xingchi sync and USD budget quota', () => {
     expect(res.count).toBe(1);
     const saved = f.manager.store.read();
     expect(saved.map((entry) => entry.provider)).toEqual(['xingchi']);
+  });
+
+  it('allows adding an explicit Xingchi model with custom format and preserves headers across sync', async () => {
+    const f = setup({
+      'https://api.xingchiapi.com/v1/models': { status: 200, data: { data: [{ id: 'gpt-6.3-astra' }] } },
+      'https://api.xingchiapi.com/v1/usage': { status: 200, data: { remaining: 10, unit: 'USD' } },
+    });
+    await f.actions['storage:sync-xingchi']({ apiKey: 'sk-test' });
+    const added = (await f.actions['storage:add-xingchi-model']({
+      modelId: 'gpt-6.1-sol',
+      apiFormat: 'responses',
+      reasoningEffort: 'medium',
+      displayName: 'Xingchi Sol',
+    })) as { success: boolean; model: { name: string; displayName: string; reasoningEffort: string; apiKey: string } };
+    expect(added.success).toBe(true);
+    expect(added.model).toMatchObject({
+      name: 'models/xingchi/gpt-6.1-sol',
+      displayName: 'Xingchi Sol',
+      reasoningEffort: 'medium',
+      apiKey: '********',
+    });
+
+    f.manager.saveModel({
+      name: 'models/xingchi/gpt-6.3-astra',
+      provider: 'xingchi',
+      apiFormat: 'responses',
+      apiUrl: 'https://api.xingchiapi.com/v1',
+      apiKey: 'sk-test',
+      externalModelName: 'gpt-6.3-astra',
+      customHeaders: { 'x-custom-tag': 'secret-header' },
+    });
+    await f.actions['storage:sync-xingchi']({ apiKey: 'sk-test' });
+    const raw = f.manager.store.read().find((m) => m.name === 'models/xingchi/gpt-6.3-astra')!;
+    expect(raw.customHeaders).toHaveProperty('x-custom-tag');
+    expect(JSON.stringify(f.manager.store.list())).not.toContain('secret-header');
   });
 
   it('refuses non-Xingchi saved origins before issuing HTTP calls', async () => {

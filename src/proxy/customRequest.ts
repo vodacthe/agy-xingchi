@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
 import type { CustomModel } from '../proxy';
 import { resolveApiFormat } from '../providers';
+import { isXingchiUrl } from '../xingchi';
 import { beginDiagnosticRequest } from '../diagnostics';
 import * as registry from './registry';
 import { CircuitBreaker } from './circuitBreaker';
@@ -85,6 +86,16 @@ function validateToolArguments(value: unknown): void {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new UpstreamError('Upstream returned invalid tool arguments.', 502, false, 0, false);
   }
+}
+
+export function classifyXingchiError(status: number, errorBody: string): string | undefined {
+  if (status === 403 && /client_not_allowed/i.test(errorBody)) {
+    return 'XingchiAPI rejected this client (HTTP 403 client_not_allowed). XingchiAPI restricts OpenAI models to clients on its official allowlist.';
+  }
+  if (status === 400 && /chat_completions_disabled/i.test(errorBody)) {
+    return 'XingchiAPI disabled /v1/chat/completions (HTTP 400). Switch this model format to responses.';
+  }
+  return undefined;
 }
 
 function candidateHasVisibleText(candidate: unknown): boolean {
@@ -390,10 +401,16 @@ export async function runCustomModelRequest(
 
           const status = upstream.statusCode || 502;
           if (status < 200 || status >= 300) {
-            const errorBody = status === 400 || status === 422 ? await boundedErrorBody(upstream) : '';
+            const xingchi = isXingchiUrl(model.apiUrl);
+            const errorBody =
+              status === 400 || status === 422 || (xingchi && status === 403) ? await boundedErrorBody(upstream) : '';
             const retryAfter = parseRetryAfter(upstream.headers['retry-after']);
             const hint = status === 400 || status === 422 ? toolSchemaErrorHint(errorBody) : '';
             upstream.destroy();
+            const xingchiMessage = xingchi ? classifyXingchiError(status, errorBody) : undefined;
+            if (xingchiMessage) {
+              throw new UpstreamError(xingchiMessage, status, false, 0, false);
+            }
             throw new UpstreamError(
               `Upstream returned HTTP ${status}.${hint}`,
               status,

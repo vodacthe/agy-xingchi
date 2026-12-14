@@ -20,6 +20,9 @@ function printHelp() {
 Usage:
   agy-xingchi install --api-key <KEY> [options]
   agy-xingchi sync [--api-key <KEY>] [--models id1,id2]
+  agy-xingchi add <model-id> [--format responses|anthropic|openai] [--effort high|medium|low|none] [--name "Label"]
+  agy-xingchi remove <model-id-or-name>
+  agy-xingchi models
   agy-xingchi quota
   agy-xingchi status
   agy-xingchi cli [agy args...]
@@ -42,6 +45,9 @@ function parseFlags(argv) {
     '--api-key': 'apiKey',
     '--target': 'target',
     '--models': 'models',
+    '--format': 'format',
+    '--effort': 'effort',
+    '--name': 'name',
     '--port': 'port',
     '--resources': 'resources',
     '--data-dir': 'dataDir',
@@ -309,6 +315,40 @@ export async function runCli(argv = process.argv.slice(2)) {
       ...(explicitModels ? { models: explicitModels } : {}),
     });
     console.log(`Synced ${res.count} Xingchi model(s).${res.quota ? ' ' + formatBudget(res.quota) : ''}`);
+    return;
+  }
+  if (command === 'add') {
+    const opts = parseFlags(rest);
+    const modelId = opts.positionals[0];
+    if (!modelId) throw new Error('Usage: agy-xingchi add <model-id> [--format responses|anthropic|openai] [--effort high|medium|low|none]');
+    const manager = loadManager(opts.dataDir);
+    const res = manager.addXingchiModel({
+      modelId,
+      ...(opts.format ? { apiFormat: opts.format } : {}),
+      ...(opts.effort ? { reasoningEffort: opts.effort } : {}),
+      ...(opts.name ? { displayName: opts.name } : {}),
+      ...(opts.apiKey || process.env.XINGCHI_API_KEY ? { apiKey: opts.apiKey || process.env.XINGCHI_API_KEY } : {}),
+    });
+    console.log(`Added ${res.model.displayName} (${res.model.externalModelName} · ${res.model.apiFormat})`);
+    return;
+  }
+  if (command === 'remove') {
+    const opts = parseFlags(rest);
+    const target = opts.positionals[0];
+    if (!target) throw new Error('Usage: agy-xingchi remove <model-id-or-name>');
+    const manager = loadManager(opts.dataDir);
+    const saved = manager.store.read().find((m) => m.name === target || m.externalModelName === target || m.name === `models/xingchi/${target}`);
+    if (!saved) throw new Error(`Model not found: ${target}`);
+    manager.store.delete(saved.name);
+    console.log(`Removed ${saved.name}`);
+    return;
+  }
+  if (command === 'models') {
+    const opts = parseFlags(rest);
+    const manager = loadManager(opts.dataDir);
+    for (const model of manager.store.list()) {
+      console.log(`${model.name}\t${model.apiFormat}\t${model.enabled === false ? 'disabled' : 'enabled'}\t${model.displayName}`);
+    }
     return;
   }
   if (command === 'quota') {

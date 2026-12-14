@@ -47,6 +47,9 @@ agy-xingchi install --api-key "sk-your-key"
 
 ```bash
 agy-xingchi install --api-key "sk-..."   # cài + đồng bộ tất cả (cli, ide, desktop)
+agy-xingchi add gpt-6.3-astra            # thêm model thủ công (mặc định responses)
+agy-xingchi models                       # xem danh sách model đã lưu
+agy-xingchi remove gpt-6.3-astra         # xóa model đã lưu
 agy-xingchi cli [args...]                # mở agy CLI đã trỏ sẵn qua proxy Xingchi
 agy-xingchi quota                        # xem budget / số dư USD còn lại
 agy-xingchi sync [--api-key "sk-..."]    # đồng bộ lại danh sách model
