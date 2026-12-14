@@ -47,7 +47,9 @@ describe('protocol translators and URL normalization', () => {
   });
 
   it('sets proper auth headers per format without leaking encrypted markers', () => {
-    expect(getProviderHeaders('xingchi', 'sk-test', 'responses')).toMatchObject({ Authorization: 'Bearer sk-test' });
+    const responsesHeaders = getProviderHeaders('xingchi', 'sk-test', 'responses');
+    expect(responsesHeaders).toMatchObject({ Authorization: 'Bearer sk-test' });
+    expect(responsesHeaders['User-Agent']).toMatch(/^agy-xingchi\/\d+\.\d+\.\d+$/);
     expect(getProviderHeaders('xingchi', 'sk-test', 'anthropic')).toMatchObject({
       'x-api-key': 'sk-test',
       'anthropic-version': '2023-06-01',

@@ -3,6 +3,7 @@ import * as openai from './translators/openai';
 import * as responses from './translators/responses';
 import * as anthropic from './translators/anthropic';
 import { ApiFormat, resolveApiFormat } from '../providers';
+import { XINGCHI_USER_AGENT } from '../xingchi';
 import type { ToolSchemas } from './translators/utils';
 import { normalizeArtifactCandidate, normalizeArtifactResponse, type ArtifactContext } from './artifactMetadata';
 
@@ -71,6 +72,7 @@ export function translateStreamChunk(
 
 export function getProviderHeaders(provider: string, apiKey = '', apiFormat?: ApiFormat): ProviderHeaders {
   const headers: ProviderHeaders = { 'Content-Type': 'application/json' };
+  if (provider === 'xingchi') headers['User-Agent'] = XINGCHI_USER_AGENT;
   const format = resolveApiFormat(provider, apiFormat);
   if (format === 'anthropic') headers['anthropic-version'] = '2023-06-01';
   if (apiKey && apiKey !== 'none') {

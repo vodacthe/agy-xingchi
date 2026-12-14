@@ -6,6 +6,18 @@ export const XINGCHI_API_URL = 'https://api.xingchiapi.com/v1';
 export const XINGCHI_MODELS_URL = 'https://api.xingchiapi.com/v1/models';
 export const XINGCHI_USAGE_URL = 'https://api.xingchiapi.com/v1/usage';
 
+function resolveClientVersion(): string {
+  try {
+    const pkg = require('../package.json') as { name?: string; version?: string };
+    if (pkg?.name === 'agy-xingchi' && typeof pkg.version === 'string' && pkg.version) return pkg.version;
+  } catch {
+    // Inside Antigravity Desktop app.asar, package.json belongs to Antigravity.
+  }
+  return '1.0.9';
+}
+
+export const XINGCHI_USER_AGENT = `agy-xingchi/${resolveClientVersion()}`;
+
 export interface DiscoveredXingchiModel {
   id: string;
   displayName: string;
@@ -127,7 +139,10 @@ export async function fetchXingchiModels(apiKey: string, requestJson: JsonReques
   if (!apiKey || !apiKey.trim()) throw new Error('Xingchi API key is required.');
   let response: { status: number; data: unknown };
   try {
-    response = await requestJson(XINGCHI_MODELS_URL, { Authorization: `Bearer ${apiKey.trim()}` });
+    response = await requestJson(XINGCHI_MODELS_URL, {
+      Authorization: `Bearer ${apiKey.trim()}`,
+      'User-Agent': XINGCHI_USER_AGENT,
+    });
   } catch (error) {
     const detail = error instanceof Error && error.message ? ` (${error.message})` : '';
     throw new Error(`Could not connect to XingchiAPI to fetch models${detail}.`);
@@ -145,7 +160,10 @@ export async function fetchXingchiQuota(apiKey: string, requestJson: JsonRequest
   if (!apiKey || !apiKey.trim()) throw new Error('Xingchi API key is required.');
   let response: { status: number; data: unknown };
   try {
-    response = await requestJson(XINGCHI_USAGE_URL, { Authorization: `Bearer ${apiKey.trim()}` });
+    response = await requestJson(XINGCHI_USAGE_URL, {
+      Authorization: `Bearer ${apiKey.trim()}`,
+      'User-Agent': XINGCHI_USER_AGENT,
+    });
   } catch (error) {
     const detail = error instanceof Error && error.message ? ` (${error.message})` : '';
     throw new Error(`Could not retrieve Xingchi budget${detail}. Check connectivity and retry.`);
