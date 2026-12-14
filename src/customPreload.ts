@@ -524,11 +524,14 @@ window.addEventListener('DOMContentLoaded', () => {
       const baseLabel = getTriggerBaseLabel(btn);
       const isXingchi = /^xingchi\s*·\s*.+$/i.test(baseLabel);
       const existing = btn.querySelector<HTMLElement>('[data-agy-effort-badge]');
+      const logo = btn.querySelector(':scope > svg.agy-xc-logo');
       if (!isXingchi) {
+        logo?.remove();
         existing?.remove();
         continue;
       }
       sawXingchi = true;
+      if (!logo) btn.prepend(createXingchiLogo(16));
       installStyles();
       const badgeText = ` · ${currentEffort}`;
       if (existing) {
@@ -537,7 +540,7 @@ window.addEventListener('DOMContentLoaded', () => {
       }
       const badge = element('span', 'agy-xc-trigger-effort', badgeText);
       badge.dataset.agyEffortBadge = '';
-      const children = Array.from(btn.children);
+      const children = Array.from(btn.children).filter((child) => !child.matches('.agy-xc-logo'));
       const trailingIcon = [...children]
         .reverse()
         .find((child) => child.tagName.toLowerCase() === 'svg' || (child.querySelector('svg') && !(child.textContent || '').trim()));

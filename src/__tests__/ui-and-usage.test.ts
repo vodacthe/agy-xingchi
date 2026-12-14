@@ -240,6 +240,7 @@ describe('Xingchi model picker grouping submenu', () => {
 
     const triggerBtn = dom.window.document.querySelector<HTMLElement>('[data-testid="model-selector-trigger"]')!;
     const triggerBadge = () => triggerBtn.querySelector<HTMLElement>('[data-agy-effort-badge]');
+    expect(triggerBtn.firstElementChild?.matches('svg.agy-xc-logo')).toBe(true);
     expect(triggerBadge()?.textContent).toBe(' · high');
     expect(triggerBadge()?.nextElementSibling?.id).toBe('chevron');
 
@@ -253,6 +254,7 @@ describe('Xingchi model picker grouping submenu', () => {
     expect(invoke).toHaveBeenCalledWith('storage:set-xingchi-effort', { effort: 'medium' });
     expect(mediumPill.getAttribute('aria-pressed')).toBe('true');
     expect(triggerBadge()?.textContent).toBe(' · medium');
+    expect(triggerBtn.querySelectorAll('.agy-xc-logo')).toHaveLength(1);
     expect(groupTrigger.textContent).toContain('gpt-6.1-sol · medium');
 
     const flyoutItems = Array.from(flyout.querySelectorAll<HTMLButtonElement>('.agy-xc-flyout-item'));
@@ -293,5 +295,6 @@ describe('Xingchi model picker grouping submenu', () => {
     triggerBtn.setAttribute('data-model-label', 'Gemini 4 Neon');
     triggerBtn.querySelector('span')!.textContent = 'Gemini 4 Neon';
     await vi.waitFor(() => expect(triggerBadge()).toBeNull());
+    expect(triggerBtn.querySelector('.agy-xc-logo')).toBeNull();
   });
 });
