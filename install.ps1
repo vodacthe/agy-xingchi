@@ -3,7 +3,8 @@ param(
   [string]$ApiKey = $env:XINGCHI_API_KEY,
   [string]$Target = 'all',
   [switch]$Wait,
-  [string]$Version = 'latest'
+  [string]$Version = 'latest',
+  [string]$ArchivePath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,27 +27,44 @@ $DownloadUrl = if ($Version -eq 'latest') {
 $InstallDir = Join-Path ($env:LOCALAPPDATA) 'agy-xingchi\app'
 $BinDir = Join-Path $InstallDir 'bin'
 $TempZip = Join-Path ([System.IO.Path]::GetTempPath()) "agy-xingchi-$([guid]::NewGuid()).zip"
+$TempExtract = Join-Path ([System.IO.Path]::GetTempPath()) "agy-xingchi-extract-$([guid]::NewGuid())"
 
 try {
-  Write-Host "Downloading agy-xingchi ($Version)..."
-  Invoke-WebRequest -Uri $DownloadUrl -OutFile $TempZip -UseBasicParsing
-  $ExistingCli = Join-Path $BinDir 'agy-xingchi.mjs'
-  if (Test-Path $ExistingCli) {
-    try { & node $ExistingCli proxy stop 2>$null | Out-Null } catch {}
+  if ($ArchivePath) {
+    Write-Host "Installing agy-xingchi from local archive..."
+    Copy-Item -Path $ArchivePath -Destination $TempZip -Force
+  } else {
+    Write-Host "Downloading agy-xingchi ($Version)..."
+    Invoke-WebRequest -Uri $DownloadUrl -OutFile $TempZip -UseBasicParsing
+  }
+  New-Item -ItemType Directory -Force -Path $TempExtract | Out-Null
+  Expand-Archive -Path $TempZip -DestinationPath $TempExtract -Force
+
+  $StageCli = Join-Path $TempExtract 'bin\agy-xingchi.mjs'
+  if (Test-Path $StageCli) {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & node $StageCli proxy stop *>$null } catch {}
+    $ErrorActionPreference = $prevEap
+    $global:LASTEXITCODE = 0
   }
   if (Test-Path $InstallDir) {
+    $removed = $false
     for ($i = 1; $i -le 6; $i++) {
       try {
         Remove-Item -Recurse -Force $InstallDir -ErrorAction Stop
+        $removed = $true
         break
       } catch {
-        if ($i -eq 6) { throw }
-        Start-Sleep -Milliseconds 500
+        if ($i -lt 6) { Start-Sleep -Milliseconds 500 }
       }
+    }
+    if (-not $removed) {
+      Get-ChildItem -Force -Path $InstallDir | Remove-Item -Recurse -Force -ErrorAction Stop
     }
   }
   New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-  Expand-Archive -Path $TempZip -DestinationPath $InstallDir -Force
+  Get-ChildItem -Force -Path $TempExtract | Copy-Item -Destination $InstallDir -Recurse -Force
 
   $CmdWrapper = "@echo off`r`nnode `"%~dp0agy-xingchi.mjs`" %*`r`n"
   Set-Content -Path (Join-Path $BinDir 'agy-xingchi.cmd') -Value $CmdWrapper -Encoding Ascii
@@ -66,4 +84,5 @@ try {
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
   if (Test-Path $TempZip) { Remove-Item -Force $TempZip -ErrorAction SilentlyContinue }
+  if (Test-Path $TempExtract) { Remove-Item -Recurse -Force $TempExtract -ErrorAction SilentlyContinue }
 }

@@ -23,16 +23,19 @@ fi
 INSTALL_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/agy-xingchi/app"
 BIN_DIR="$HOME/.local/bin"
 TMP_ARCHIVE=$(mktemp "${TMPDIR:-/tmp}/agy-xingchi.XXXXXX.tar.gz")
-trap 'rm -f "$TMP_ARCHIVE"' EXIT
+TMP_EXTRACT=$(mktemp -d "${TMPDIR:-/tmp}/agy-xingchi.XXXXXX")
+trap 'rm -rf "$TMP_ARCHIVE" "$TMP_EXTRACT"' EXIT
 
 echo "Downloading agy-xingchi ($VERSION)..."
 curl -fsSL "$URL" -o "$TMP_ARCHIVE"
+tar -xzf "$TMP_ARCHIVE" -C "$TMP_EXTRACT"
 
-if [ -f "$INSTALL_DIR/bin/agy-xingchi.mjs" ]; then
-  node "$INSTALL_DIR/bin/agy-xingchi.mjs" proxy stop >/dev/null 2>&1 || true
+if [ -f "$TMP_EXTRACT/bin/agy-xingchi.mjs" ]; then
+  node "$TMP_EXTRACT/bin/agy-xingchi.mjs" proxy stop >/dev/null 2>&1 || true
 fi
 rm -rf "$INSTALL_DIR"
 mkdir -p "$INSTALL_DIR" "$BIN_DIR"
+cp -R "$TMP_EXTRACT/." "$INSTALL_DIR/"
 tar -xzf "$TMP_ARCHIVE" -C "$INSTALL_DIR"
 chmod +x "$INSTALL_DIR/bin/agy-xingchi.mjs"
 ln -sf "$INSTALL_DIR/bin/agy-xingchi.mjs" "$BIN_DIR/agy-xingchi"
