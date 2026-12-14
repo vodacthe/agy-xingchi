@@ -30,8 +30,20 @@ $TempZip = Join-Path ([System.IO.Path]::GetTempPath()) "agy-xingchi-$([guid]::Ne
 try {
   Write-Host "Downloading agy-xingchi ($Version)..."
   Invoke-WebRequest -Uri $DownloadUrl -OutFile $TempZip -UseBasicParsing
+  $ExistingCli = Join-Path $BinDir 'agy-xingchi.mjs'
+  if (Test-Path $ExistingCli) {
+    try { & node $ExistingCli proxy stop 2>$null | Out-Null } catch {}
+  }
   if (Test-Path $InstallDir) {
-    Remove-Item -Recurse -Force $InstallDir
+    for ($i = 1; $i -le 6; $i++) {
+      try {
+        Remove-Item -Recurse -Force $InstallDir -ErrorAction Stop
+        break
+      } catch {
+        if ($i -eq 6) { throw }
+        Start-Sleep -Milliseconds 500
+      }
+    }
   }
   New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
   Expand-Archive -Path $TempZip -DestinationPath $InstallDir -Force

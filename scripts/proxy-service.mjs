@@ -260,7 +260,7 @@ export async function serviceCommand(options) {
         detached: true,
         windowsHide: true,
         stdio: ['ignore', output, output],
-        cwd: ROOT,
+        cwd: options.dataDirectory,
       });
     } finally {
       fs.closeSync(output);

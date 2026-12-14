@@ -28,6 +28,9 @@ trap 'rm -f "$TMP_ARCHIVE"' EXIT
 echo "Downloading agy-xingchi ($VERSION)..."
 curl -fsSL "$URL" -o "$TMP_ARCHIVE"
 
+if [ -f "$INSTALL_DIR/bin/agy-xingchi.mjs" ]; then
+  node "$INSTALL_DIR/bin/agy-xingchi.mjs" proxy stop >/dev/null 2>&1 || true
+fi
 rm -rf "$INSTALL_DIR"
 mkdir -p "$INSTALL_DIR" "$BIN_DIR"
 tar -xzf "$TMP_ARCHIVE" -C "$INSTALL_DIR"
