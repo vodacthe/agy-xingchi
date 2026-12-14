@@ -210,7 +210,6 @@ export function createModelManager(
       }
 
       const existing = store.read();
-      const nonXingchi = existing.filter((entry) => entry.provider !== 'xingchi' && !isXingchiUrl(entry.apiUrl));
       const existingByExternal = new Map(
         existing
           .filter((entry) => entry.provider === 'xingchi' || isXingchiUrl(entry.apiUrl))
@@ -231,7 +230,7 @@ export function createModelManager(
         };
       });
 
-      store.replaceAll([...nonXingchi, ...xingchiEntries]);
+      store.replaceAll(xingchiEntries);
 
       let quota: XingchiQuota | undefined;
       try {

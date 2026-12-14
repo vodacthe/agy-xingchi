@@ -62,6 +62,56 @@ describe('Desktop ASAR deployment and rollback', () => {
     const restoredPreload = asar.extractFile(path.join(resources, 'app.asar'), path.normalize('dist/preload.js')).toString('utf8');
     expect(restoredPreload).toBe('window.vendorLoaded = true;\n');
   });
+
+  it('upgrades a Desktop installation patched by legacy antigravity-add-model using its verified backup', async () => {
+    const { createHash } = await import('node:crypto');
+    const root = mkTmp('agy-xc-legacy-');
+    const resources = path.join(root, 'resources');
+    const vendorSrc = path.join(root, 'vendor');
+    const patchedSrc = path.join(root, 'patched-legacy');
+    const dist = path.join(root, 'dist');
+    const stateHome = path.join(root, 'state');
+    const legacyStateHome = path.join(root, 'legacy-state');
+    fs.mkdirSync(resources, { recursive: true });
+    fs.mkdirSync(path.join(vendorSrc, 'dist'), { recursive: true });
+    fs.mkdirSync(path.join(patchedSrc, 'dist'), { recursive: true });
+
+    fs.writeFileSync(path.join(vendorSrc, 'package.json'), JSON.stringify({ name: 'antigravity', version: '2.39.0', main: 'dist/main.js' }));
+    fs.writeFileSync(path.join(vendorSrc, 'dist/main.js'), "const electron_1 = require('electron');\nelectron_1.app.whenReady().then(() => {});\n");
+    fs.writeFileSync(
+      path.join(vendorSrc, 'dist/languageServer.js'),
+      "function startLanguageServer(a, b, options = {}) { return new Promise(() => { const args = ['--api_server_url', 'https://daily-cloudcode-pa.googleapis.com', '--cloud_code_endpoint', 'https://daily-cloudcode-pa.googleapis.com']; }); }\n",
+    );
+    fs.writeFileSync(path.join(vendorSrc, 'dist/preload.js'), 'window.vendorLoaded = true;\n');
+
+    fs.cpSync(vendorSrc, patchedSrc, { recursive: true });
+    fs.writeFileSync(path.join(patchedSrc, 'dist/preload.js'), '/* antigravity-model-patch: vendor-runtime-v1 */\nwindow.vendorLoaded = true;\n');
+    await asar.createPackage(patchedSrc, path.join(resources, 'app.asar'));
+
+    const patchedHash = createHash('sha256').update(fs.readFileSync(path.join(resources, 'app.asar'))).digest('hex');
+    const origArchiveDir = mkTmp('agy-xc-orig-');
+    await asar.createPackage(vendorSrc, path.join(origArchiveDir, 'app.asar'));
+    const originalHash = createHash('sha256').update(fs.readFileSync(path.join(origArchiveDir, 'app.asar'))).digest('hex');
+    const original = { archive: originalHash, unpacked: null, binary: null };
+    const patched = { archive: patchedHash, unpacked: null, binary: null };
+    const bId = `v-2.39.0-${createHash('sha256').update(JSON.stringify(original)).digest('hex').slice(0, 16)}`;
+    const deployKey = createHash('sha256').update(fs.realpathSync(resources)).digest('hex').slice(0, 16);
+    const legacyDeployDir = path.join(legacyStateHome, 'deployments', deployKey);
+    fs.mkdirSync(path.join(legacyDeployDir, 'backups', bId), { recursive: true });
+    fs.copyFileSync(path.join(origArchiveDir, 'app.asar'), path.join(legacyDeployDir, 'backups', bId, 'app.asar'));
+    fs.writeFileSync(path.join(legacyDeployDir, 'state.json'), JSON.stringify({ schema: 2, version: '2.39.0', backupId: bId, original, patched }));
+
+    for (const file of REQUIRED_BUILD_FILES) {
+      const target = path.join(dist, file);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, `// ${file}\n`);
+    }
+
+    const upgraded = await deploy({ resources, dist, stateHome, legacyStateHome });
+    expect(upgraded.action).toBe('apply');
+    const preload = asar.extractFile(path.join(resources, 'app.asar'), path.normalize('dist/preload.js')).toString('utf8');
+    expect(preload).toContain('agy-xingchi');
+  });
 });
 
 describe('Antigravity IDE 2.8.0 hub adapter', () => {

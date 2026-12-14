@@ -113,6 +113,45 @@ describe('Xingchi sync and USD budget quota', () => {
     await expect(f.actions['storage:get-model-quota']()).rejects.toThrow('HTTP 401');
   });
 
+  it('replaces legacy non-Xingchi providers during sync without validation errors', async () => {
+    const f = setup({
+      'https://api.xingchiapi.com/v1/models': { status: 200, data: { data: [{ id: 'gpt-6.1-sol' }] } },
+      'https://api.xingchiapi.com/v1/usage': { status: 200, data: { remaining: 12.5, unit: 'USD' } },
+    });
+    fs.writeFileSync(
+      path.join(f.home, 'custom_models.json'),
+      JSON.stringify({
+        models: [
+          {
+            name: 'models/gpt-4o',
+            provider: 'openai',
+            apiUrl: 'https://api.openai.com/v1/chat/completions',
+            apiKey: 'old-key',
+            externalModelName: 'gpt-4o',
+          },
+          {
+            name: 'models/claude-3-5-sonnet',
+            provider: 'anthropic',
+            apiUrl: 'https://api.anthropic.com/v1/messages',
+            apiKey: 'old-key',
+            externalModelName: 'claude-3-5-sonnet-latest',
+          },
+          {
+            name: 'models/llama3',
+            provider: 'ollama',
+            apiUrl: 'http://localhost:11434/v1/chat/completions',
+            externalModelName: 'llama3',
+          },
+        ],
+      }),
+    );
+    const res = (await f.actions['storage:sync-xingchi']({ apiKey: 'sk-fresh' })) as { success: boolean; count: number };
+    expect(res.success).toBe(true);
+    expect(res.count).toBe(1);
+    const saved = f.manager.store.read();
+    expect(saved.map((entry) => entry.provider)).toEqual(['xingchi']);
+  });
+
   it('refuses non-Xingchi saved origins before issuing HTTP calls', async () => {
     const f = setup({});
     f.manager.saveModel({

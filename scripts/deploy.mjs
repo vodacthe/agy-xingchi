@@ -162,20 +162,31 @@ function backupId(version, original) {
   const hash = createHash('sha256').update(JSON.stringify(original)).digest('hex');
   return `v-${slug}-${hash.slice(0, 16)}`;
 }
+function namedStateHome(name, options = {}) {
+  const home = os.homedir();
+  if ((options.platform || process.platform) === 'win32') {
+    const localAppData = (options.env || process.env).LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+    return path.join(localAppData, name);
+  }
+  if ((options.platform || process.platform) === 'darwin') {
+    return path.join(home, 'Library', 'Application Support', name);
+  }
+  return path.join((options.env || process.env).XDG_STATE_HOME || path.join(home, '.local', 'state'), name);
+}
 function stateHome(options = {}) {
   if (options.stateHome) return path.resolve(options.stateHome);
   if (process.env[STATE_HOME_ENV]) return path.resolve(process.env[STATE_HOME_ENV]);
-  const home = os.homedir();
-  if (process.platform === 'win32') {
-    return path.join(process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'agy-xingchi');
-  }
-  if (process.platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'agy-xingchi');
-  return path.join(process.env.XDG_STATE_HOME || path.join(home, '.local', 'state'), 'agy-xingchi');
+  return namedStateHome('agy-xingchi', options);
 }
-export function stateDirectory(resources, options = {}) {
+function legacyStateHome(options = {}) {
+  if (options.legacyStateHome) return path.resolve(options.legacyStateHome);
+  if (options.stateHome || process.env[STATE_HOME_ENV]) return null;
+  return namedStateHome('antigravity-add-model', options);
+}
+export function stateDirectory(resources, options = {}, root = stateHome(options)) {
   const canonical = exists(resources) ? fs.realpathSync(resources) : path.resolve(resources);
   const key = createHash('sha256').update(canonical).digest('hex').slice(0, 16);
-  return path.join(stateHome(options), 'deployments', key);
+  return path.join(root, 'deployments', key);
 }
 export function resolveResources(input, platform = process.platform, env = process.env) {
   const candidates = input
@@ -230,9 +241,7 @@ function inspectArchive(archive) {
   extractFile(archive, 'dist/main.js');
   return { version: String(pkg.version || 'unknown'), entries };
 }
-function readState(resources, options = {}) {
-  const root = stateHome(options);
-  const directory = stateDirectory(resources, options);
+function readStateAt(root, directory) {
   const filename = path.join(directory, 'state.json');
   assertNoLinks(root, filename);
   if (!exists(filename)) return null;
@@ -257,6 +266,14 @@ function readState(resources, options = {}) {
     fail('INVALID_STATE', 'Patch state failed validation.');
   }
   return { ...state, location: { root, directory } };
+}
+function readState(resources, options = {}) {
+  const primaryRoot = stateHome(options);
+  const primary = readStateAt(primaryRoot, stateDirectory(resources, options, primaryRoot));
+  if (primary) return primary;
+  const legacyRoot = legacyStateHome(options);
+  if (!legacyRoot || !exists(legacyRoot)) return null;
+  return readStateAt(legacyRoot, stateDirectory(resources, options, legacyRoot));
 }
 function verifyBackup(state) {
   const backup = path.join(state.location.directory, 'backups', state.backupId);
