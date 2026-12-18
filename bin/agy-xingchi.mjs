@@ -15,7 +15,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_DATA_DIR = path.join(os.homedir(), '.gemini', 'antigravity');
 
 function printHelp() {
-  console.log(`agy-xingchi — XingchiAPI setup for agy CLI, Antigravity Desktop, and Antigravity IDE
+  console.log(`agy-xingchi — XingchiAPI & Beeknoee setup for agy CLI, Antigravity Desktop, and Antigravity IDE
 
 Usage:
   agy-xingchi install --api-key <KEY> [options]
@@ -30,8 +30,19 @@ Usage:
   agy-xingchi proxy <start|stop|status|run> [--port 50999]
   agy-xingchi uninstall [--target all|desktop|ide|cli]
 
+Beeknoee commands (also via agy-beeknoee <command>):
+  agy-xingchi beeknoee install --api-key <KEY> [--models id1,id2] [options]
+  agy-xingchi beeknoee sync [--api-key <KEY>] [--models id1,id2]
+  agy-xingchi beeknoee add <model-id> [--api-key <KEY>] [--format openai|responses|anthropic] [--effort ...] [--name "Label"]
+  agy-xingchi beeknoee effort <none|low|medium|high|xhigh> [model-id]
+  agy-xingchi beeknoee models
+  agy-xingchi beeknoee remove <model-id-or-name>
+  agy-xingchi beeknoee cli [agy args...]
+  agy-xingchi beeknoee status
+  agy-xingchi beeknoee proxy <start|stop|status|run> [--port 50999]
+
 Install options:
-  --api-key <KEY>      XingchiAPI key (or set XINGCHI_API_KEY env var)
+  --api-key <KEY>      Provider API key (or XINGCHI_API_KEY / BEEKNOEE_API_KEY env var)
   --target <TARGET>    all (default), cli, desktop, ide (comma-separated allowed)
   --wait               Wait for running Antigravity Desktop to exit before patching
   --models <IDS>       Optional comma-separated model IDs instead of full /v1/models sync
@@ -152,25 +163,41 @@ function normalizeTargets(targetArg = 'all') {
   return new Set(parts);
 }
 
-async function cmdInstall(argv) {
+async function cmdInstall(argv, provider = 'xingchi') {
   const opts = parseFlags(argv);
   const dataDir = opts.dataDir || DEFAULT_DATA_DIR;
   const port = opts.port ? Number(opts.port) : 50999;
   const targets = normalizeTargets(opts.target);
   const manager = loadManager(dataDir);
+  const isBeeknoee = provider === 'beeknoee';
+  const label = isBeeknoee ? 'Beeknoee' : 'Xingchi';
 
-  let apiKey = opts.apiKey || process.env.XINGCHI_API_KEY || '';
-  if (!apiKey && manager.store.read().length === 0) {
-    apiKey = await promptSecret('Enter XingchiAPI key: ');
+  let apiKey = opts.apiKey || (isBeeknoee ? process.env.BEEKNOEE_API_KEY : process.env.XINGCHI_API_KEY) || '';
+  const hasSavedProvider = manager.store.read().some((m) => m.provider === provider);
+  if (!apiKey && !hasSavedProvider) {
+    apiKey = await promptSecret(`Enter ${label} API key: `);
   }
   const explicitModels = opts.models ? opts.models.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
-  const existingCount = manager.store.read().length;
+  const existingCount = manager.store.read().filter((m) => m.provider === provider).length;
   try {
-    const syncResult = await manager.syncXingchi({ ...(apiKey ? { apiKey } : {}), ...(explicitModels ? { models: explicitModels } : {}) });
-    console.log(`[Xingchi] Synced ${syncResult.count} model(s).${syncResult.quota ? ' ' + formatBudget(syncResult.quota) : ''}`);
+    if (isBeeknoee) {
+      const syncResult = await manager.syncBeeknoee({
+        ...(apiKey ? { apiKey } : {}),
+        ...(explicitModels ? { models: explicitModels } : {}),
+      });
+      console.log(`[Beeknoee] Synced ${syncResult.count} model(s).`);
+    } else {
+      const syncResult = await manager.syncXingchi({
+        ...(apiKey ? { apiKey } : {}),
+        ...(explicitModels ? { models: explicitModels } : {}),
+      });
+      console.log(
+        `[Xingchi] Synced ${syncResult.count} model(s).${syncResult.quota ? ' ' + formatBudget(syncResult.quota) : ''}`,
+      );
+    }
   } catch (error) {
-    if (existingCount > 0 && /Could not connect to XingchiAPI/i.test(error.message || '')) {
-      console.warn(`[Xingchi] Sync skipped (${error.message}); keeping ${existingCount} saved model(s).`);
+    if (existingCount > 0 && /Could not connect to/i.test(error.message || '')) {
+      console.warn(`[${label}] Sync skipped (${error.message}); keeping ${existingCount} saved model(s).`);
     } else {
       throw error;
     }
@@ -192,7 +219,9 @@ async function cmdInstall(argv) {
     try {
       results.cli = applyCliEnv({ port });
       if (results.cli.method === 'launcher') {
-        console.log(`[agy CLI] Ready — run "agy-xingchi cli" (proxy: ${results.cli.endpoint})`);
+        console.log(
+          `[agy CLI] Ready — run "${isBeeknoee ? 'agy-beeknoee cli' : 'agy-xingchi cli'}" (proxy: ${results.cli.endpoint})`,
+        );
       } else {
         console.log(`[agy CLI] Configured CLOUD_CODE_URL=${results.cli.endpoint}`);
       }
@@ -225,7 +254,11 @@ async function cmdInstall(argv) {
         } else {
           results.desktop = { deferred: 'running' };
           console.log('[Antigravity Desktop] Running right now — close Antigravity Desktop and run:');
-          console.log('  agy-xingchi install --target desktop --wait');
+          console.log(
+            isBeeknoee
+              ? '  agy-beeknoee install --target desktop --wait'
+              : '  agy-xingchi install --target desktop --wait',
+          );
         }
       }
       if (!results.desktop) {
@@ -243,8 +276,12 @@ async function cmdInstall(argv) {
   }
 
   console.log('\nReady:');
-  console.log('  agy-xingchi cli     # launch agy CLI immediately with Xingchi models');
-  console.log('  agy-xingchi quota   # check remaining USD balance');
+  if (isBeeknoee) {
+    console.log('  agy-beeknoee cli    # launch agy CLI immediately with Beeknoee models');
+  } else {
+    console.log('  agy-xingchi cli     # launch agy CLI immediately with Xingchi models');
+    console.log('  agy-xingchi quota   # check remaining USD balance');
+  }
 }
 
 async function cmdUninstall(argv) {
@@ -308,7 +345,119 @@ async function cmdStatus(argv) {
     ide = { installed: false, note: error.message };
   }
 
-  console.log(JSON.stringify({ xingchiModels: models.length, proxy, cli, desktop, ide }, null, 2));
+  const xingchiModels = models.filter((m) => m.provider === 'xingchi').length;
+  const beeknoeeModels = models.filter((m) => m.provider === 'beeknoee').length;
+  console.log(JSON.stringify({ xingchiModels, beeknoeeModels, proxy, cli, desktop, ide }, null, 2));
+}
+
+async function runBeeknoeeCli(argv) {
+  const [sub, ...rest] = argv;
+  if (!sub || sub === '--help' || sub === '-h' || sub === 'help') {
+    printHelp();
+    return;
+  }
+  if (sub === 'install') return await cmdInstall(rest, 'beeknoee');
+  if (sub === 'uninstall') return await cmdUninstall(rest);
+  if (sub === 'status') return await cmdStatus(rest);
+  if (sub === 'sync') {
+    const opts = parseFlags(rest);
+    const manager = loadManager(opts.dataDir);
+    const explicitModels = opts.models ? opts.models.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+    const apiKey = opts.apiKey || process.env.BEEKNOEE_API_KEY;
+    const res = await manager.syncBeeknoee({
+      ...(apiKey ? { apiKey } : {}),
+      ...(explicitModels ? { models: explicitModels } : {}),
+    });
+    console.log(`Synced ${res.count} Beeknoee model(s).`);
+    return;
+  }
+  if (sub === 'add') {
+    const opts = parseFlags(rest);
+    const modelId = opts.positionals[0];
+    if (!modelId) {
+      throw new Error(
+        'Usage: agy-beeknoee add <model-id> [--api-key <KEY>] [--format openai|responses|anthropic] [--effort high|medium|low|none]',
+      );
+    }
+    const manager = loadManager(opts.dataDir);
+    const apiKey = opts.apiKey || process.env.BEEKNOEE_API_KEY;
+    const res = manager.addBeeknoeeModel({
+      modelId,
+      ...(opts.format ? { apiFormat: opts.format } : {}),
+      ...(opts.effort ? { reasoningEffort: opts.effort } : {}),
+      ...(opts.name ? { displayName: opts.name } : {}),
+      ...(apiKey ? { apiKey } : {}),
+    });
+    console.log(`Added ${res.model.displayName} (${res.model.externalModelName} · ${res.model.apiFormat})`);
+    return;
+  }
+  if (sub === 'effort') {
+    const opts = parseFlags(rest);
+    const level = opts.positionals[0];
+    const target = opts.positionals[1];
+    const allowed = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+    if (!level || !allowed.has(level)) {
+      throw new Error('Usage: agy-beeknoee effort <none|low|medium|high|xhigh> [model-id]');
+    }
+    const manager = loadManager(opts.dataDir);
+    const saved = manager.store.list();
+    let updated = 0;
+    for (const model of saved) {
+      if (model.provider !== 'beeknoee') continue;
+      if (target && model.name !== target && model.externalModelName !== target && model.name !== `models/beeknoee/${target}`) {
+        continue;
+      }
+      manager.store.save({ ...model, reasoningEffort: level });
+      updated++;
+    }
+    if (!updated) throw new Error(target ? `Model not found: ${target}` : 'No Beeknoee models configured.');
+    console.log(`Updated reasoningEffort=${level} on ${updated} Beeknoee model(s).`);
+    return;
+  }
+  if (sub === 'remove') {
+    const opts = parseFlags(rest);
+    const target = opts.positionals[0];
+    if (!target) throw new Error('Usage: agy-beeknoee remove <model-id-or-name>');
+    const manager = loadManager(opts.dataDir);
+    const saved = manager.store
+      .read()
+      .find(
+        (m) =>
+          m.provider === 'beeknoee' &&
+          (m.name === target || m.externalModelName === target || m.name === `models/beeknoee/${target}`),
+      );
+    if (!saved) throw new Error(`Model not found: ${target}`);
+    manager.store.delete(saved.name);
+    console.log(`Removed ${saved.name}`);
+    return;
+  }
+  if (sub === 'models') {
+    const opts = parseFlags(rest);
+    const manager = loadManager(opts.dataDir);
+    for (const model of manager.store.list()) {
+      if (model.provider !== 'beeknoee') continue;
+      const priceCol = typeof model.priceLabel === 'string' && model.priceLabel ? `\t${model.priceLabel}` : '';
+      console.log(`${model.name}\t${model.apiFormat}\t${model.enabled === false ? 'disabled' : 'enabled'}\t${model.displayName}${priceCol}`);
+    }
+    return;
+  }
+  if (sub === 'proxy') {
+    const result = await serviceCommand(parseServiceOptions(rest));
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  if (sub === 'cli') {
+    await serviceCommand({ command: 'start', port: 50999, dataDirectory: DEFAULT_DATA_DIR });
+    const agy = findAgyBinary();
+    if (!agy) throw new Error('Antigravity CLI (agy) was not found in PATH.');
+    const child = spawnSync(agy, rest, {
+      stdio: 'inherit',
+      env: { ...process.env, CLOUD_CODE_URL: 'http://127.0.0.1:50999' },
+    });
+    process.exitCode = child.status ?? 0;
+    return;
+  }
+  throw new Error(`Unknown beeknoee command: ${sub}`);
 }
 
 export async function runCli(argv = process.argv.slice(2)) {
@@ -317,7 +466,8 @@ export async function runCli(argv = process.argv.slice(2)) {
     printHelp();
     return;
   }
-  if (command === 'install') return await cmdInstall(rest);
+  if (command === 'beeknoee') return await runBeeknoeeCli(rest);
+  if (command === 'install') return await cmdInstall(rest, 'xingchi');
   if (command === 'uninstall') return await cmdUninstall(rest);
   if (command === 'status') return await cmdStatus(rest);
   if (command === 'sync') {
@@ -372,7 +522,15 @@ export async function runCli(argv = process.argv.slice(2)) {
     const target = opts.positionals[0];
     if (!target) throw new Error('Usage: agy-xingchi remove <model-id-or-name>');
     const manager = loadManager(opts.dataDir);
-    const saved = manager.store.read().find((m) => m.name === target || m.externalModelName === target || m.name === `models/xingchi/${target}`);
+    const saved = manager.store
+      .read()
+      .find(
+        (m) =>
+          m.name === target ||
+          m.externalModelName === target ||
+          m.name === `models/xingchi/${target}` ||
+          m.name === `models/beeknoee/${target}`,
+      );
     if (!saved) throw new Error(`Model not found: ${target}`);
     manager.store.delete(saved.name);
     console.log(`Removed ${saved.name}`);
@@ -382,7 +540,8 @@ export async function runCli(argv = process.argv.slice(2)) {
     const opts = parseFlags(rest);
     const manager = loadManager(opts.dataDir);
     for (const model of manager.store.list()) {
-      console.log(`${model.name}\t${model.apiFormat}\t${model.enabled === false ? 'disabled' : 'enabled'}\t${model.displayName}`);
+      const priceCol = typeof model.priceLabel === 'string' && model.priceLabel ? `\t${model.priceLabel}` : '';
+      console.log(`${model.name}\t${model.apiFormat}\t${model.enabled === false ? 'disabled' : 'enabled'}\t${model.displayName}${priceCol}`);
     }
     return;
   }

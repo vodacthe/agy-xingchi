@@ -18,6 +18,13 @@ export const PROVIDERS: readonly ProviderPreset[] = [
     keyRequired: true,
   },
   {
+    id: 'beeknoee',
+    label: 'Beeknoee',
+    defaultUrl: 'https://platform.beeknoee.com/v1',
+    apiFormat: 'openai',
+    keyRequired: true,
+  },
+  {
     id: 'custom',
     label: 'Custom endpoint',
     defaultUrl: '',

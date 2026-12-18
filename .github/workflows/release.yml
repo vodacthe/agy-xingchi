@@ -43,14 +43,14 @@ jobs:
           cp "$TARBALL" "release/agy-xingchi-${TAG}.tgz"
 
           # 2. Self-contained runtime bundle (includes production node_modules)
-          cp -r bin dist scripts package.json package-lock.json LICENSE NOTICE README.md bundle/
+          cp -r bin dist scripts package.json package-lock.json LICENSE NOTICE README.md install.sh install.ps1 install-beeknoee.sh install-beeknoee.ps1 bundle/
           npm --prefix bundle ci --omit=dev --ignore-scripts
           tar -czf release/agy-xingchi-bundle.tar.gz -C bundle .
           (cd bundle && zip -qr ../release/agy-xingchi-bundle.zip .)
 
           # 3. Direct installer scripts + checksums
-          cp install.sh install.ps1 release/
-          (cd release && sha256sum agy-xingchi.tgz "agy-xingchi-${TAG}.tgz" agy-xingchi-bundle.tar.gz agy-xingchi-bundle.zip install.sh install.ps1 > SHA256SUMS.txt)
+          cp install.sh install.ps1 install-beeknoee.sh install-beeknoee.ps1 release/
+          (cd release && sha256sum agy-xingchi.tgz "agy-xingchi-${TAG}.tgz" agy-xingchi-bundle.tar.gz agy-xingchi-bundle.zip install.sh install.ps1 install-beeknoee.sh install-beeknoee.ps1 > SHA256SUMS.txt)
           ls -lh release
 
       - name: Publish GitHub Release

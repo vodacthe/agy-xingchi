@@ -12,6 +12,9 @@ interface CustomModelEntry {
   apiFormat?: string;
   reasoningEffort?: string;
   enabled?: boolean;
+  isFree?: boolean;
+  sortPrice?: number;
+  priceLabel?: string;
   nativeCatalogId?: string;
   nativeModelId?: string;
   nativePickerAvailable?: boolean;
@@ -51,12 +54,25 @@ const storageAPI = {
     reasoningEffort?: string;
     apiKey?: string;
   }): Promise<ActionResult> => ipcRenderer.invoke('storage:add-xingchi-model', input),
+  syncBeeknoee: (input: { apiKey?: string; models?: string[] }): Promise<ActionResult> =>
+    ipcRenderer.invoke('storage:sync-beeknoee', input),
+  addBeeknoeeModel: (input: {
+    modelId: string;
+    displayName?: string;
+    apiFormat?: string;
+    reasoningEffort?: string;
+    apiKey?: string;
+  }): Promise<ActionResult> => ipcRenderer.invoke('storage:add-beeknoee-model', input),
   getModelQuota: (name?: string): Promise<ActionResult> => ipcRenderer.invoke('storage:get-model-quota', name),
   testModelConnection: (model: Partial<CustomModelEntry>): Promise<ActionResult> =>
     ipcRenderer.invoke('storage:test-model-connection', model),
   testModelGeneration: (model: Partial<CustomModelEntry>): Promise<ActionResult> =>
     ipcRenderer.invoke('storage:test-model-generation', model),
-  setXingchiEffort: (input: { effort: string; name?: string }): Promise<ActionResult & { effort?: string; updated?: number }> =>
+  setXingchiEffort: (input: {
+    effort: string;
+    name?: string;
+    provider?: string;
+  }): Promise<ActionResult & { effort?: string; updated?: number }> =>
     ipcRenderer.invoke('storage:set-xingchi-effort', input),
   getLastProxyError: (): Promise<{
     success: boolean;
@@ -175,6 +191,30 @@ window.addEventListener('DOMContentLoaded', () => {
     return svg;
   }
 
+  function createBeeknoeeLogo(size = 15): SVGSVGElement {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 100 100');
+    svg.setAttribute('width', String(size));
+    svg.setAttribute('height', String(size));
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('class', 'agy-bee-logo');
+    svg.dataset.testid = 'agy-beeknoee-logo';
+    const poly = document.createElementNS(ns, 'polygon');
+    poly.setAttribute('points', '50,10 85,30 85,70 50,90 15,70 15,30');
+    poly.setAttribute('fill', 'none');
+    poly.setAttribute('stroke', '#f59e0b');
+    poly.setAttribute('stroke-width', '10');
+    poly.setAttribute('stroke-linejoin', 'round');
+    const dot = document.createElementNS(ns, 'circle');
+    dot.setAttribute('cx', '50');
+    dot.setAttribute('cy', '50');
+    dot.setAttribute('r', '13');
+    dot.setAttribute('fill', '#fbbf24');
+    svg.append(poly, dot);
+    return svg;
+  }
+
   function installStyles(): void {
     if (document.getElementById('agy-xingchi-styles')) return;
     const style = document.createElement('style');
@@ -203,7 +243,8 @@ window.addEventListener('DOMContentLoaded', () => {
       .agy-xc-group-trigger{display:flex;align-items:center;gap:6px;width:100%;padding:6px 8px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;font-size:13px;text-align:left;cursor:pointer;outline:none;user-select:none}
       .agy-xc-group-trigger:hover,.agy-xc-group-trigger:focus-visible,.agy-xc-group-trigger[data-open="true"]{background:rgba(128,128,128,.16)}
       .agy-xc-group-slot{width:16px;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center}
-      .agy-xc-logo{display:block;flex-shrink:0}
+      .agy-xc-logo,.agy-bee-logo{display:block;flex-shrink:0}
+      .agy-xc-subhead{margin-top:12px;padding-top:10px;border-top:1px solid rgba(128,128,128,.22);display:flex;align-items:center;gap:7px;font-size:12px;font-weight:600;opacity:.9}
       .agy-xc-title-row{display:inline-flex;align-items:center;gap:7px}
       .agy-xc-group-name{font-weight:500;flex-shrink:0}
       .agy-xc-group-current{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.65;font-size:12px}
@@ -213,6 +254,8 @@ window.addEventListener('DOMContentLoaded', () => {
       .agy-xc-flyout-item{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:6px 10px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;font-size:13px;text-align:left;cursor:pointer;outline:none;user-select:none}
       .agy-xc-flyout-item:hover,.agy-xc-flyout-item:focus-visible{background:rgba(128,128,128,.16)}
       .agy-xc-flyout-label{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .agy-bee-price{font-size:11px;opacity:.68;flex-shrink:0;white-space:nowrap}
+      .agy-bee-price.agy-bee-free{color:#34d399;opacity:1;font-weight:600}
       .agy-xc-effort-bar{display:flex;align-items:center;gap:4px;padding:5px 6px 6px;margin-bottom:3px;border-bottom:1px solid rgba(128,128,128,.22);flex-wrap:wrap}
       .agy-xc-effort-label{font-size:11px;opacity:.65;margin-right:2px}
       .agy-xc-effort-pill{padding:2px 6px;border-radius:5px;border:1px solid rgba(128,128,128,.32);background:transparent;color:inherit;font:inherit;font-size:11px;cursor:pointer;line-height:1.3}
@@ -242,11 +285,25 @@ window.addEventListener('DOMContentLoaded', () => {
     if (version !== renderVersion || !list.isConnected) return;
 
     list.replaceChildren();
-    summary.textContent = models.length
-      ? `${models.length} Xingchi model${models.length === 1 ? '' : 's'} active`
-      : 'Paste your XingchiAPI key and click Save & Sync Models.';
+      summary.textContent = models.length
+        ? `${models.length} custom model${models.length === 1 ? '' : 's'} active`
+        : 'Paste your XingchiAPI or Beeknoee key and sync models.';
 
-    for (const model of models) {
+    const beeSort = (a: CustomModelEntry, b: CustomModelEntry): number => {
+      const aFree = a.isFree ?? (a.externalModelName || a.name).toLowerCase().endsWith(':free');
+      const bFree = b.isFree ?? (b.externalModelName || b.name).toLowerCase().endsWith(':free');
+      if (aFree !== bFree) return aFree ? -1 : 1;
+      const aPrice = typeof a.sortPrice === 'number' && Number.isFinite(a.sortPrice) ? a.sortPrice : Number.POSITIVE_INFINITY;
+      const bPrice = typeof b.sortPrice === 'number' && Number.isFinite(b.sortPrice) ? b.sortPrice : Number.POSITIVE_INFINITY;
+      if (aPrice !== bPrice) return aPrice - bPrice;
+      return (a.externalModelName || a.name).localeCompare(b.externalModelName || b.name);
+    };
+    const sortedModels = [
+      ...models.filter((m) => m.provider !== 'beeknoee'),
+      ...models.filter((m) => m.provider === 'beeknoee').sort(beeSort),
+    ];
+
+    for (const model of sortedModels) {
       const row = element('div', 'agy-xc-row');
       row.dataset.modelName = model.name;
       const info = element('div', 'agy-xc-info');
@@ -255,7 +312,7 @@ window.addEventListener('DOMContentLoaded', () => {
         element(
           'div',
           'agy-xc-meta',
-          `${model.externalModelName} · ${model.apiFormat || 'openai'}${model.enabled === false ? ' · Disabled' : ''}`,
+          `${model.externalModelName} · ${model.apiFormat || 'openai'}${model.priceLabel ? ` · ${model.priceLabel}` : ''}${model.enabled === false ? ' · Disabled' : ''}`,
         ),
       );
       const rowStatus = statusNode();
@@ -319,17 +376,21 @@ window.addEventListener('DOMContentLoaded', () => {
           },
           rowStatus,
         ),
-        actionButton(
-          'Get quota',
-          async () => {
-            setStatus(rowStatus, 'Fetching budget…');
-            const res = await storageAPI.getModelQuota(model.name);
-            if (!res?.success) throw new Error(res?.error || 'Budget unavailable.');
-            if (!res.quota) throw new Error('No budget returned.');
-            setStatus(rowStatus, formatBudgetSummary(res.quota));
-          },
-          rowStatus,
-        ),
+        ...(model.provider === 'xingchi'
+          ? [
+              actionButton(
+                'Get quota',
+                async () => {
+                  setStatus(rowStatus, 'Fetching budget…');
+                  const res = await storageAPI.getModelQuota(model.name);
+                  if (!res?.success) throw new Error(res?.error || 'Budget unavailable.');
+                  if (!res.quota) throw new Error('No budget returned.');
+                  setStatus(rowStatus, formatBudgetSummary(res.quota));
+                },
+                rowStatus,
+              ),
+            ]
+          : []),
         actionButton(
           'Delete',
           async () => {
@@ -463,9 +524,91 @@ window.addEventListener('DOMContentLoaded', () => {
     );
     addBar.append(modelInput, formatSelect, effortSelect, addBtn);
 
+    const beeHeader = element('div', 'agy-xc-subhead');
+    beeHeader.append(createBeeknoeeLogo(15), element('span', '', 'Beeknoee'));
+
+    const beeKeyBar = element('div', 'agy-xc-keybar');
+    const beeKeyInput = element('input', 'agy-xc-input');
+    beeKeyInput.id = 'agy-beeknoee-key';
+    beeKeyInput.type = 'password';
+    beeKeyInput.autocomplete = 'off';
+    beeKeyInput.placeholder = 'Enter Beeknoee key (sk-bee-...)';
+    beeKeyInput.setAttribute('aria-label', 'Beeknoee API Key');
+
+    const beeSyncBtn = actionButton(
+      'Sync Beeknoee',
+      async () => {
+        const key = beeKeyInput.value.trim();
+        setStatus(status, 'Syncing Beeknoee models…');
+        const res = await storageAPI.syncBeeknoee(key ? { apiKey: key } : {});
+        if (!res?.success) throw new Error(res?.error || 'Sync failed.');
+        if (key) {
+          beeKeyInput.value = '';
+          beeKeyInput.placeholder = 'Beeknoee key saved (enter new key to rotate)';
+        }
+        customModelsCache.ts = 0;
+        setStatus(status, `Synced ${res.count || 0} Beeknoee model(s).`);
+        await renderModels();
+      },
+      status,
+    );
+    beeKeyBar.append(beeKeyInput, beeSyncBtn);
+
+    const beeAddBar = element('div', 'agy-xc-keybar');
+    const beeModelInput = element('input', 'agy-xc-input');
+    beeModelInput.id = 'agy-beeknoee-model-id';
+    beeModelInput.type = 'text';
+    beeModelInput.placeholder = 'Add Beeknoee model ID (e.g. bee-tok/deepseek-v4.1-flash-1214)';
+    beeModelInput.setAttribute('aria-label', 'Beeknoee Model ID');
+
+    const beeFormatSelect = element('select', 'agy-xc-select');
+    beeFormatSelect.id = 'agy-beeknoee-format';
+    beeFormatSelect.setAttribute('aria-label', 'Beeknoee API Format');
+    for (const [val, label] of [
+      ['openai', 'OpenAI Chat'],
+      ['responses', 'Responses'],
+      ['anthropic', 'Anthropic'],
+    ]) {
+      const opt = element('option', '', label);
+      opt.value = val;
+      beeFormatSelect.append(opt);
+    }
+
+    const beeEffortSelect = element('select', 'agy-xc-select');
+    beeEffortSelect.id = 'agy-beeknoee-effort';
+    beeEffortSelect.setAttribute('aria-label', 'Beeknoee Reasoning Effort');
+    for (const val of ['high', 'xhigh', 'medium', 'low', 'none']) {
+      const opt = element('option', '', `effort: ${val}`);
+      opt.value = val;
+      beeEffortSelect.append(opt);
+    }
+
+    const beeAddBtn = actionButton(
+      'Add Beeknoee',
+      async () => {
+        const modelId = beeModelInput.value.trim();
+        if (!modelId) throw new Error('Enter a model ID');
+        const key = beeKeyInput.value.trim();
+        setStatus(status, `Adding ${modelId}…`);
+        const res = await storageAPI.addBeeknoeeModel({
+          modelId,
+          apiFormat: beeFormatSelect.value,
+          reasoningEffort: beeEffortSelect.value,
+          ...(key ? { apiKey: key } : {}),
+        });
+        if (!res?.success) throw new Error(res?.error || 'Could not add model.');
+        beeModelInput.value = '';
+        customModelsCache.ts = 0;
+        setStatus(status, `Added ${modelId}.`);
+        await renderModels();
+      },
+      status,
+    );
+    beeAddBar.append(beeModelInput, beeFormatSelect, beeEffortSelect, beeAddBtn);
+
     const list = element('div');
     list.id = 'agy-xingchi-list';
-    section.append(head, keyBar, addBar, status, list);
+    section.append(head, keyBar, addBar, beeHeader, beeKeyBar, beeAddBar, status, list);
     mount.append(section);
     void renderModels();
   }
@@ -500,7 +643,7 @@ window.addEventListener('DOMContentLoaded', () => {
       const activeLabel = getTriggerBaseLabel(triggerBtn).toLowerCase();
       const matched =
         models.find((m) => (m.displayName || '').toLowerCase() === activeLabel) ||
-        models.find((m) => m.provider === 'xingchi' && m.enabled !== false);
+        models.find((m) => (m.provider === 'xingchi' || m.provider === 'beeknoee') && m.enabled !== false);
       if (matched?.reasoningEffort) currentEffort = matched.reasoningEffort;
       effortLoaded = true;
       syncEffortPillsInDom();
@@ -519,19 +662,28 @@ window.addEventListener('DOMContentLoaded', () => {
         '[data-testid="model-selector-trigger"], button[aria-label*="Select model" i], button[aria-label*="Choose model" i], button[aria-label*="Switch model" i]',
       ),
     );
-    let sawXingchi = false;
+    let sawCustomProvider = false;
     for (const btn of triggers) {
       const baseLabel = getTriggerBaseLabel(btn);
       const isXingchi = /^xingchi\s*·\s*.+$/i.test(baseLabel);
+      const isBeeknoee = /^beeknoee\s*·\s*.+$/i.test(baseLabel);
       const existing = btn.querySelector<HTMLElement>('[data-agy-effort-badge]');
-      const logo = btn.querySelector(':scope > svg.agy-xc-logo');
-      if (!isXingchi) {
-        logo?.remove();
+      const xcLogo = btn.querySelector(':scope > svg.agy-xc-logo');
+      const beeLogo = btn.querySelector(':scope > svg.agy-bee-logo');
+      if (!isXingchi && !isBeeknoee) {
+        xcLogo?.remove();
+        beeLogo?.remove();
         existing?.remove();
         continue;
       }
-      sawXingchi = true;
-      if (!logo) btn.prepend(createXingchiLogo(16));
+      sawCustomProvider = true;
+      if (isXingchi) {
+        beeLogo?.remove();
+        if (!xcLogo) btn.prepend(createXingchiLogo(16));
+      } else {
+        xcLogo?.remove();
+        if (!beeLogo) btn.prepend(createBeeknoeeLogo(16));
+      }
       installStyles();
       const badgeText = ` · ${currentEffort}`;
       if (existing) {
@@ -540,14 +692,16 @@ window.addEventListener('DOMContentLoaded', () => {
       }
       const badge = element('span', 'agy-xc-trigger-effort', badgeText);
       badge.dataset.agyEffortBadge = '';
-      const children = Array.from(btn.children).filter((child) => !child.matches('.agy-xc-logo'));
+      const children = Array.from(btn.children).filter(
+        (child) => !child.matches('.agy-xc-logo') && !child.matches('.agy-bee-logo'),
+      );
       const trailingIcon = [...children]
         .reverse()
         .find((child) => child.tagName.toLowerCase() === 'svg' || (child.querySelector('svg') && !(child.textContent || '').trim()));
       if (trailingIcon) trailingIcon.before(badge);
       else btn.append(badge);
     }
-    if (sawXingchi && !effortLoaded && !effortLoading) {
+    if (sawCustomProvider && !effortLoaded && !effortLoading) {
       void refreshEffortState();
     }
   }
@@ -641,11 +795,6 @@ window.addEventListener('DOMContentLoaded', () => {
       const btn = document.querySelector<HTMLElement>('[data-testid="model-selector-trigger"]');
       return getTriggerBaseLabel(btn);
     };
-    const parseXingchiLabel = (node: HTMLElement): { fullLabel: string; shortLabel: string } | null => {
-      const fullLabel = (node.getAttribute('data-model-label') || node.textContent || '').replace(/\s+/g, ' ').trim();
-      const match = /^xingchi\s*·\s*(.+)$/i.exec(fullLabel);
-      return match ? { fullLabel, shortLabel: match[1].trim() } : null;
-    };
     const isItemSelected = (node: HTMLElement, fullLabel: string, activeLabel: string): boolean => {
       if (
         node.getAttribute('aria-checked') === 'true' ||
@@ -658,256 +807,356 @@ window.addEventListener('DOMContentLoaded', () => {
       return Boolean(activeLabel && activeLabel.toLowerCase() === fullLabel.toLowerCase());
     };
 
-    type XingchiEntry = { node: HTMLElement; fullLabel: string; shortLabel: string; selected: boolean };
-    let currentEntries: XingchiEntry[] = [];
-    const trigger = element('button', 'agy-xc-group-trigger');
-    trigger.type = 'button';
-    trigger.hidden = true;
-    trigger.setAttribute('role', 'menuitem');
-    trigger.setAttribute('aria-haspopup', 'menu');
-    trigger.setAttribute('aria-expanded', 'false');
-    trigger.dataset.testid = 'agy-xingchi-group-trigger';
-    const slotSpan = element('span', 'agy-xc-group-slot');
-    slotSpan.append(createXingchiLogo(15));
-    const nameSpan = element('span', 'agy-xc-group-name', 'Xingchi');
-    const currentSpan = element('span', 'agy-xc-group-current');
-    const checkSpan = element('span', 'agy-xc-group-check', '✓');
-    checkSpan.hidden = true;
-    const chevronSpan = element('span', 'agy-xc-group-chevron', '›');
-    trigger.append(slotSpan, nameSpan, currentSpan, checkSpan, chevronSpan);
+    type GroupEntry = { node: HTMLElement; fullLabel: string; shortLabel: string; selected: boolean };
+    const eStop = (e: Event) => e.stopPropagation();
 
-    let flyout: HTMLElement | undefined;
-    let closeTimer: ReturnType<typeof setTimeout> | undefined;
-    const clearCloseTimer = () => {
-      if (closeTimer) {
-        clearTimeout(closeTimer);
-        closeTimer = undefined;
-      }
-    };
-    const closeFlyout = () => {
-      clearCloseTimer();
-      if (flyout) {
-        flyout.remove();
-        flyout = undefined;
-      }
+    let update = () => {};
+    function createProviderGroup(cfg: {
+      provider: 'xingchi' | 'beeknoee';
+      label: string;
+      prefixRe: RegExp;
+      testIdPrefix: string;
+      createLogo: (size?: number) => SVGSVGElement;
+    }) {
+      let currentEntries: GroupEntry[] = [];
+      const trigger = element('button', 'agy-xc-group-trigger');
+      trigger.type = 'button';
+      trigger.hidden = true;
+      trigger.setAttribute('role', 'menuitem');
+      trigger.setAttribute('aria-haspopup', 'menu');
       trigger.setAttribute('aria-expanded', 'false');
-      delete trigger.dataset.open;
-    };
-    const scheduleClose = () => {
-      clearCloseTimer();
-      closeTimer = setTimeout(closeFlyout, 180);
-    };
-    const positionFlyout = (panel: HTMLElement) => {
-      const menuRect = menu.getBoundingClientRect();
-      const triggerRect = trigger.getBoundingClientRect();
-      const panelRect = panel.getBoundingClientRect();
-      const vw = window.innerWidth || 1280;
-      const vh = window.innerHeight || 720;
-      let left = menuRect.right + 6;
-      if (panelRect.width > 0 && left + panelRect.width > vw - 8) {
-        left = Math.max(8, menuRect.left - panelRect.width - 6);
-      }
-      const maxTop = Math.max(8, vh - (panelRect.height || 240) - 8);
-      const top = Math.min(Math.max(8, triggerRect.top - 4), maxTop);
-      panel.style.left = `${Math.round(left)}px`;
-      panel.style.top = `${Math.round(top)}px`;
-    };
-    const renderFlyoutItems = (panel: HTMLElement) => {
-      panel.replaceChildren();
-      const effortBar = element('div', 'agy-xc-effort-bar');
-      effortBar.dataset.testid = 'agy-xingchi-effort-bar';
-      effortBar.append(element('span', 'agy-xc-effort-label', 'Effort:'));
-      for (const val of ['none', 'low', 'medium', 'high', 'xhigh']) {
-        const pill = element('button', 'agy-xc-effort-pill', val);
-        pill.type = 'button';
-        pill.dataset.effort = val;
-        pill.setAttribute('aria-pressed', currentEffort === val ? 'true' : 'false');
-        pill.addEventListener('pointerdown', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-        });
-        pill.addEventListener('mousedown', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-        });
-        pill.addEventListener('click', async (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          const previousEffort = currentEffort;
-          effortVersion++;
-          currentEffort = val;
-          effortLoaded = true;
-          syncEffortPillsInDom();
-          syncTriggerEffortBadge();
-          update();
-          try {
-            const res = await storageAPI.setXingchiEffort({ effort: val });
-            if (!res?.success) throw new Error(res?.error || 'Failed to update effort');
-            customModelsCache.ts = 0;
-          } catch {
+      trigger.dataset.testid = `${cfg.testIdPrefix}-group-trigger`;
+      const slotSpan = element('span', 'agy-xc-group-slot');
+      slotSpan.append(cfg.createLogo(15));
+      const nameSpan = element('span', 'agy-xc-group-name', cfg.label);
+      const currentSpan = element('span', 'agy-xc-group-current');
+      const checkSpan = element('span', 'agy-xc-group-check', '✓');
+      checkSpan.hidden = true;
+      const chevronSpan = element('span', 'agy-xc-group-chevron', '›');
+      trigger.append(slotSpan, nameSpan, currentSpan, checkSpan, chevronSpan);
+
+      let flyout: HTMLElement | undefined;
+      let closeTimer: ReturnType<typeof setTimeout> | undefined;
+      const clearCloseTimer = () => {
+        if (closeTimer) {
+          clearTimeout(closeTimer);
+          closeTimer = undefined;
+        }
+      };
+      const closeFlyout = () => {
+        clearCloseTimer();
+        if (flyout) {
+          flyout.remove();
+          flyout = undefined;
+        }
+        trigger.setAttribute('aria-expanded', 'false');
+        delete trigger.dataset.open;
+      };
+      const scheduleClose = () => {
+        clearCloseTimer();
+        closeTimer = setTimeout(closeFlyout, 180);
+      };
+      const positionFlyout = (panel: HTMLElement) => {
+        const menuRect = menu.getBoundingClientRect();
+        const triggerRect = trigger.getBoundingClientRect();
+        const panelRect = panel.getBoundingClientRect();
+        const vw = window.innerWidth || 1280;
+        const vh = window.innerHeight || 720;
+        let left = menuRect.right + 6;
+        if (panelRect.width > 0 && left + panelRect.width > vw - 8) {
+          left = Math.max(8, menuRect.left - panelRect.width - 6);
+        }
+        const maxTop = Math.max(8, vh - (panelRect.height || 240) - 8);
+        const top = Math.min(Math.max(8, triggerRect.top - 4), maxTop);
+        panel.style.left = `${Math.round(left)}px`;
+        panel.style.top = `${Math.round(top)}px`;
+      };
+      const renderFlyoutItems = (panel: HTMLElement) => {
+        panel.replaceChildren();
+        const effortBar = element('div', 'agy-xc-effort-bar');
+        effortBar.dataset.testid = `${cfg.testIdPrefix}-effort-bar`;
+        effortBar.append(element('span', 'agy-xc-effort-label', 'Effort:'));
+        for (const val of ['none', 'low', 'medium', 'high', 'xhigh']) {
+          const pill = element('button', 'agy-xc-effort-pill', val);
+          pill.type = 'button';
+          pill.dataset.effort = val;
+          pill.setAttribute('aria-pressed', currentEffort === val ? 'true' : 'false');
+          pill.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          });
+          pill.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          });
+          pill.addEventListener('click', async (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const previousEffort = currentEffort;
             effortVersion++;
-            currentEffort = previousEffort;
+            currentEffort = val;
+            effortLoaded = true;
             syncEffortPillsInDom();
             syncTriggerEffortBadge();
             update();
+            try {
+              const payload =
+                cfg.provider === 'xingchi' ? { effort: val } : { effort: val, provider: cfg.provider };
+              const res = await storageAPI.setXingchiEffort(payload);
+              if (!res?.success) throw new Error(res?.error || 'Failed to update effort');
+              customModelsCache.ts = 0;
+            } catch {
+              effortVersion++;
+              currentEffort = previousEffort;
+              syncEffortPillsInDom();
+              syncTriggerEffortBadge();
+              update();
+            }
+          });
+          effortBar.append(pill);
+        }
+        panel.append(effortBar);
+        const beeMetaByLabel =
+          cfg.provider === 'beeknoee'
+            ? new Map(
+                customModelsCache.models
+                  .filter((m) => m.provider === 'beeknoee')
+                  .map((m) => [(m.displayName || m.externalModelName || m.name).toLowerCase(), m]),
+              )
+            : undefined;
+        const orderedEntries =
+          cfg.provider === 'beeknoee'
+            ? [...currentEntries].sort((a, b) => {
+                const ma = beeMetaByLabel?.get(a.fullLabel.toLowerCase());
+                const mb = beeMetaByLabel?.get(b.fullLabel.toLowerCase());
+                const fa = ma?.isFree ?? a.shortLabel.toLowerCase().endsWith(':free');
+                const fb = mb?.isFree ?? b.shortLabel.toLowerCase().endsWith(':free');
+                if (fa !== fb) return fa ? -1 : 1;
+                const pa =
+                  typeof ma?.sortPrice === 'number' && Number.isFinite(ma.sortPrice)
+                    ? ma.sortPrice
+                    : Number.POSITIVE_INFINITY;
+                const pb =
+                  typeof mb?.sortPrice === 'number' && Number.isFinite(mb.sortPrice)
+                    ? mb.sortPrice
+                    : Number.POSITIVE_INFINITY;
+                if (pa !== pb) return pa - pb;
+                return a.shortLabel.localeCompare(b.shortLabel);
+              })
+            : currentEntries;
+        for (const entry of orderedEntries) {
+          const item = element('button', 'agy-xc-flyout-item');
+          item.type = 'button';
+          item.setAttribute('role', 'menuitem');
+          item.dataset.modelLabel = entry.fullLabel;
+          item.setAttribute('aria-checked', entry.selected ? 'true' : 'false');
+          const labelSpan = element('span', 'agy-xc-flyout-label', entry.shortLabel);
+          item.append(labelSpan);
+          const meta = beeMetaByLabel?.get(entry.fullLabel.toLowerCase());
+          if (meta?.priceLabel) {
+            const priceSpan = element('span', `agy-bee-price${meta.isFree ? ' agy-bee-free' : ''}`, meta.priceLabel);
+            item.append(priceSpan);
           }
-        });
-        effortBar.append(pill);
-      }
-      panel.append(effortBar);
-      for (const entry of currentEntries) {
-        const item = element('button', 'agy-xc-flyout-item');
-        item.type = 'button';
-        item.setAttribute('role', 'menuitem');
-        item.dataset.modelLabel = entry.fullLabel;
-        item.setAttribute('aria-checked', entry.selected ? 'true' : 'false');
-        const labelSpan = element('span', 'agy-xc-flyout-label', entry.shortLabel);
-        item.append(labelSpan);
-        if (entry.selected) item.append(element('span', 'agy-xc-group-check', '✓'));
-        item.addEventListener('pointerdown', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-        });
-        item.addEventListener('mousedown', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-        });
-        item.addEventListener('click', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          closeFlyout();
-          restore(entry.node);
-          entry.node.click();
-        });
-        panel.append(item);
-      }
-    };
-    const openFlyout = (focusItem = false) => {
-      clearCloseTimer();
-      if (trigger.hidden || currentEntries.length < 1) return;
-      if (!flyout) {
-        flyout = element('div', 'agy-xc-flyout');
-        flyout.setAttribute('role', 'menu');
-        flyout.dataset.testid = 'agy-xingchi-flyout';
-        const menuStyle = window.getComputedStyle(menu);
-        const bg = menuStyle.backgroundColor;
-        flyout.style.backgroundColor = !bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)' ? '#1f1f1f' : bg;
-        flyout.style.color = menuStyle.color || '#e5e5e5';
-        if (menuStyle.borderColor) flyout.style.borderColor = menuStyle.borderColor;
-        if (menuStyle.borderRadius) flyout.style.borderRadius = menuStyle.borderRadius;
-        if (menuStyle.boxShadow && menuStyle.boxShadow !== 'none') flyout.style.boxShadow = menuStyle.boxShadow;
-        if (menuStyle.fontFamily) flyout.style.fontFamily = menuStyle.fontFamily;
-        flyout.addEventListener('mouseenter', clearCloseTimer);
-        flyout.addEventListener('mouseleave', scheduleClose);
-        flyout.addEventListener('pointerdown', (e) => e.stopPropagation());
-        flyout.addEventListener('mousedown', (e) => e.stopPropagation());
-        flyout.addEventListener('keydown', (event) => {
-          const btns = Array.from(flyout?.querySelectorAll<HTMLButtonElement>('.agy-xc-flyout-item') || []);
-          const idx = btns.indexOf(document.activeElement as HTMLButtonElement);
-          if (event.key === 'ArrowDown') {
-            event.preventDefault();
-            event.stopPropagation();
-            btns[(idx + 1) % Math.max(1, btns.length)]?.focus();
-          } else if (event.key === 'ArrowUp') {
-            event.preventDefault();
-            eStop(event);
-            btns[(idx - 1 + btns.length) % Math.max(1, btns.length)]?.focus();
-          } else if (event.key === 'ArrowLeft' || event.key === 'Escape') {
-            event.preventDefault();
-            event.stopPropagation();
+          if (entry.selected) item.append(element('span', 'agy-xc-group-check', '✓'));
+          item.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          });
+          item.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          });
+          item.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
             closeFlyout();
-            trigger.focus();
-          }
-        });
-        document.body.append(flyout);
-      }
-      renderFlyoutItems(flyout);
-      positionFlyout(flyout);
-      void refreshEffortState();
-      trigger.setAttribute('aria-expanded', 'true');
-      trigger.dataset.open = 'true';
-      if (focusItem) {
-        const targetBtn =
-          flyout.querySelector<HTMLButtonElement>('.agy-xc-flyout-item[aria-checked="true"]') ||
-          flyout.querySelector<HTMLButtonElement>('.agy-xc-flyout-item');
-        targetBtn?.focus();
-      }
-    };
-    const eStop = (e: Event) => e.stopPropagation();
+            restore(entry.node);
+            entry.node.click();
+          });
+          panel.append(item);
+        }
+      };
+      const openFlyout = (focusItem = false) => {
+        clearCloseTimer();
+        if (trigger.hidden || currentEntries.length < 1) return;
+        for (const other of groups) {
+          if (other.trigger !== trigger) other.closeFlyout();
+        }
+        if (!flyout) {
+          flyout = element('div', 'agy-xc-flyout');
+          flyout.setAttribute('role', 'menu');
+          flyout.dataset.testid = `${cfg.testIdPrefix}-flyout`;
+          const menuStyle = window.getComputedStyle(menu);
+          const bg = menuStyle.backgroundColor;
+          flyout.style.backgroundColor = !bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)' ? '#1f1f1f' : bg;
+          flyout.style.color = menuStyle.color || '#e5e5e5';
+          if (menuStyle.borderColor) flyout.style.borderColor = menuStyle.borderColor;
+          if (menuStyle.borderRadius) flyout.style.borderRadius = menuStyle.borderRadius;
+          if (menuStyle.boxShadow && menuStyle.boxShadow !== 'none') flyout.style.boxShadow = menuStyle.boxShadow;
+          if (menuStyle.fontFamily) flyout.style.fontFamily = menuStyle.fontFamily;
+          flyout.addEventListener('mouseenter', clearCloseTimer);
+          flyout.addEventListener('mouseleave', scheduleClose);
+          flyout.addEventListener('pointerdown', (e) => e.stopPropagation());
+          flyout.addEventListener('mousedown', (e) => e.stopPropagation());
+          flyout.addEventListener('keydown', (event) => {
+            const btns = Array.from(flyout?.querySelectorAll<HTMLButtonElement>('.agy-xc-flyout-item') || []);
+            const idx = btns.indexOf(document.activeElement as HTMLButtonElement);
+            if (event.key === 'ArrowDown') {
+              event.preventDefault();
+              event.stopPropagation();
+              btns[(idx + 1) % Math.max(1, btns.length)]?.focus();
+            } else if (event.key === 'ArrowUp') {
+              event.preventDefault();
+              eStop(event);
+              btns[(idx - 1 + btns.length) % Math.max(1, btns.length)]?.focus();
+            } else if (event.key === 'ArrowLeft' || event.key === 'Escape') {
+              event.preventDefault();
+              event.stopPropagation();
+              closeFlyout();
+              trigger.focus();
+            }
+          });
+          document.body.append(flyout);
+        }
+        renderFlyoutItems(flyout);
+        positionFlyout(flyout);
+        void refreshEffortState();
+        trigger.setAttribute('aria-expanded', 'true');
+        trigger.dataset.open = 'true';
+        if (focusItem) {
+          const targetBtn =
+            flyout.querySelector<HTMLButtonElement>('.agy-xc-flyout-item[aria-checked="true"]') ||
+            flyout.querySelector<HTMLButtonElement>('.agy-xc-flyout-item');
+          targetBtn?.focus();
+        }
+      };
 
-    trigger.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-    });
-    trigger.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-    });
-    trigger.addEventListener('mouseenter', () => openFlyout(false));
-    trigger.addEventListener('mouseleave', scheduleClose);
-    trigger.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (flyout) closeFlyout();
-      else openFlyout(false);
-    });
-    trigger.addEventListener('keydown', (event) => {
-      if (event.key === 'ArrowRight' || event.key === 'Enter' || event.key === ' ') {
-        event.preventDefault();
-        event.stopPropagation();
-        openFlyout(true);
-      }
-    });
+      trigger.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      trigger.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      trigger.addEventListener('mouseenter', () => openFlyout(false));
+      trigger.addEventListener('mouseleave', scheduleClose);
+      trigger.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (flyout) closeFlyout();
+        else openFlyout(false);
+      });
+      trigger.addEventListener('keydown', (event) => {
+        if (event.key === 'ArrowRight' || event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          event.stopPropagation();
+          openFlyout(true);
+        }
+      });
+
+      return {
+        trigger,
+        parseLabel: (node: HTMLElement): { fullLabel: string; shortLabel: string } | null => {
+          const fullLabel = (node.getAttribute('data-model-label') || node.textContent || '')
+            .replace(/\s+/g, ' ')
+            .trim();
+          const match = cfg.prefixRe.exec(fullLabel);
+          return match ? { fullLabel, shortLabel: match[1].trim() } : null;
+        },
+        setEntries: (entries: GroupEntry[]) => {
+          currentEntries = entries;
+        },
+        getEntries: () => currentEntries,
+        showGrouped: () => {
+          for (const entry of currentEntries) hideNode(entry.node);
+          if (trigger.parentElement !== menu && currentEntries[0]?.node.parentElement) {
+            currentEntries[0].node.insertAdjacentElement('beforebegin', trigger);
+          }
+          const activeEntry = currentEntries.find((entry) => entry.selected);
+          currentSpan.textContent = activeEntry
+            ? `${activeEntry.shortLabel} · ${currentEffort}`
+            : currentEntries.length === 1
+              ? `${currentEntries[0].shortLabel} · ${currentEffort}`
+              : `${currentEntries.length} models · ${currentEffort}`;
+          checkSpan.hidden = !activeEntry;
+          trigger.hidden = false;
+          if (flyout) {
+            renderFlyoutItems(flyout);
+            positionFlyout(flyout);
+          }
+        },
+        hideTrigger: () => {
+          closeFlyout();
+          trigger.hidden = true;
+        },
+        closeFlyout,
+      };
+    }
+
+    const groups = [
+      createProviderGroup({
+        provider: 'xingchi',
+        label: 'Xingchi',
+        prefixRe: /^xingchi\s*·\s*(.+)$/i,
+        testIdPrefix: 'agy-xingchi',
+        createLogo: createXingchiLogo,
+      }),
+      createProviderGroup({
+        provider: 'beeknoee',
+        label: 'Beeknoee',
+        prefixRe: /^beeknoee\s*·\s*(.+)$/i,
+        testIdPrefix: 'agy-beeknoee',
+        createLogo: createBeeknoeeLogo,
+      }),
+    ];
+
     const onMenuMouseOver = (event: MouseEvent) => {
       const target = event.target instanceof Element ? event.target : null;
       if (!target || target.closest('.agy-xc-group-trigger')) return;
-      if (target.closest('[role="menuitem"], [role="menuitemradio"], [role="option"]')) closeFlyout();
+      if (target.closest('[role="menuitem"], [role="menuitemradio"], [role="option"]')) {
+        for (const group of groups) group.closeFlyout();
+      }
     };
     menu.addEventListener('mouseover', onMenuMouseOver);
 
-    const update = () => {
+    update = () => {
       const query = input.value.trim().toLowerCase();
       const allItems = items();
       const activeLabel = getActiveModelLabel();
-      const entries: XingchiEntry[] = [];
+      const perGroup = groups.map(() => [] as GroupEntry[]);
       for (const node of allItems) {
-        const parsed = parseXingchiLabel(node);
-        if (parsed) {
-          entries.push({ node, ...parsed, selected: isItemSelected(node, parsed.fullLabel, activeLabel) });
+        for (let i = 0; i < groups.length; i++) {
+          const parsed = groups[i].parseLabel(node);
+          if (parsed) {
+            perGroup[i].push({ node, ...parsed, selected: isItemSelected(node, parsed.fullLabel, activeLabel) });
+            break;
+          }
         }
       }
-      currentEntries = entries;
+      for (let i = 0; i < groups.length; i++) groups[i].setEntries(perGroup[i]);
 
-      if (!query && entries.length >= 1) {
-        const groupedNodes = new Set(entries.map((entry) => entry.node));
-        for (const entry of entries) hideNode(entry.node);
-        if (trigger.parentElement !== menu && entries[0].node.parentElement) {
-          entries[0].node.insertAdjacentElement('beforebegin', trigger);
+      if (!query && perGroup.some((entries) => entries.length >= 1)) {
+        const groupedNodes = new Set<HTMLElement>();
+        for (let i = 0; i < groups.length; i++) {
+          if (perGroup[i].length >= 1) {
+            for (const entry of perGroup[i]) groupedNodes.add(entry.node);
+            groups[i].showGrouped();
+          } else {
+            groups[i].hideTrigger();
+          }
         }
-        const activeEntry = entries.find((entry) => entry.selected);
-        currentSpan.textContent = activeEntry
-          ? `${activeEntry.shortLabel} · ${currentEffort}`
-          : entries.length === 1
-            ? `${entries[0].shortLabel} · ${currentEffort}`
-            : `${entries.length} models · ${currentEffort}`;
-        checkSpan.hidden = !activeEntry;
-        trigger.hidden = false;
         let matches = 0;
         for (const node of allItems) {
           if (groupedNodes.has(node)) continue;
           if (displays.has(node)) restore(node);
           if (pickerVisible(node)) matches++;
         }
-        empty.hidden = matches > 0 || entries.length > 0;
-        if (flyout) {
-          renderFlyoutItems(flyout);
-          positionFlyout(flyout);
-        }
+        empty.hidden = matches > 0 || groupedNodes.size > 0;
         return;
       }
 
-      closeFlyout();
-      trigger.hidden = true;
+      for (const group of groups) group.hideTrigger();
       let matches = 0;
       for (const node of allItems) {
         const matched = !query || (node.textContent || '').toLowerCase().includes(query);
@@ -948,11 +1197,13 @@ window.addEventListener('DOMContentLoaded', () => {
       menu,
       update,
       cleanup: () => {
-        closeFlyout();
+        for (const group of groups) {
+          group.closeFlyout();
+          group.trigger.remove();
+        }
         menu.removeEventListener('mouseover', onMenuMouseOver);
         input.removeEventListener('input', onInput);
         input.removeEventListener('keydown', onInputKeydown);
-        trigger.remove();
         for (const node of Array.from(displays.keys())) restore(node);
         box?.remove();
         empty.remove();
@@ -989,10 +1240,11 @@ window.addEventListener('DOMContentLoaded', () => {
         if (Date.now() - err.timestamp > 120_000) return;
         installStyles();
         target.dataset.agyErrorAnnotated = '1';
+        const providerLabel = err.displayName?.startsWith('Beeknoee') ? 'Beeknoee' : 'Xingchi';
         const detail = element(
           'div',
           'agy-xc-error-detail',
-          `[Xingchi · ${err.model} · HTTP ${err.status}] ${err.message}`,
+          `[${providerLabel} · ${err.model} · HTTP ${err.status}] ${err.message}`,
         );
         detail.dataset.testid = 'agy-xingchi-error-detail';
         target.append(detail);

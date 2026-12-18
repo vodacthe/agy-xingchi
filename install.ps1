@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
-  [string]$ApiKey = $env:XINGCHI_API_KEY,
+  [string]$ApiKey,
+  [string]$Provider,
   [string]$Target = 'all',
   [switch]$Wait,
   [string]$Version = 'latest',
@@ -15,6 +16,23 @@ if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
 $nodeMajor = [int]((node -p "process.versions.node.split('.')[0]") | Out-String).Trim()
 if ($nodeMajor -lt 22) {
   throw "Node.js >= 22 is required (found v$nodeMajor)."
+}
+
+if (-not $Provider) {
+  if ($env:AGY_PROVIDER) {
+    $Provider = $env:AGY_PROVIDER
+  } elseif ($env:BEEKNOEE_API_KEY -and -not $env:XINGCHI_API_KEY) {
+    $Provider = 'beeknoee'
+  } else {
+    $Provider = 'xingchi'
+  }
+}
+$Provider = $Provider.ToLowerInvariant()
+if ($Provider -notin @('xingchi', 'beeknoee')) {
+  throw "Unknown provider '$Provider'. Use xingchi (XingchiAPI) or beeknoee (Beeknoee)."
+}
+if (-not $ApiKey) {
+  $ApiKey = if ($Provider -eq 'beeknoee') { $env:BEEKNOEE_API_KEY } else { $env:XINGCHI_API_KEY }
 }
 
 $Repo = 'vodacthe/agy-xingchi'
@@ -68,6 +86,8 @@ try {
 
   $CmdWrapper = "@echo off`r`nnode `"%~dp0agy-xingchi.mjs`" %*`r`n"
   Set-Content -Path (Join-Path $BinDir 'agy-xingchi.cmd') -Value $CmdWrapper -Encoding Ascii
+  $BeeWrapper = "@echo off`r`nnode `"%~dp0agy-xingchi.mjs`" beeknoee %*`r`n"
+  Set-Content -Path (Join-Path $BinDir 'agy-beeknoee.cmd') -Value $BeeWrapper -Encoding Ascii
 
   $UserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
   $Parts = @()
@@ -76,11 +96,13 @@ try {
   [Environment]::SetEnvironmentVariable('Path', $NewPath, 'User')
   $env:Path = "$BinDir;$env:Path"
 
-  $InstallArgs = @((Join-Path $BinDir 'agy-xingchi.mjs'), 'install', '--target', $Target)
+  $InstallArgs = @()
+  if ($Provider -eq 'beeknoee') { $InstallArgs += 'beeknoee' }
+  $InstallArgs += @('install', '--target', $Target)
   if ($ApiKey) { $InstallArgs += @('--api-key', $ApiKey) }
   if ($Wait) { $InstallArgs += '--wait' }
 
-  & node @InstallArgs
+  & node (Join-Path $BinDir 'agy-xingchi.mjs') @InstallArgs
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
   if (Test-Path $TempZip) { Remove-Item -Force $TempZip -ErrorAction SilentlyContinue }

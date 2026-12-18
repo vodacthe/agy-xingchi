@@ -1,7 +1,7 @@
 {
   "name": "agy-xingchi",
-  "version": "1.0.17",
-  "description": "Minimal XingchiAPI proxy and installer for Antigravity CLI (agy), Antigravity Desktop, and Antigravity IDE",
+  "version": "1.1.0",
+  "description": "Minimal XingchiAPI and Beeknoee proxy and installer for Antigravity CLI (agy), Antigravity Desktop, and Antigravity IDE",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -16,15 +16,21 @@
     "agy",
     "xingchi",
     "xingchiapi",
+    "beeknoee",
     "llm-proxy"
   ],
   "bin": {
-    "agy-xingchi": "bin/agy-xingchi.mjs"
+    "agy-xingchi": "bin/agy-xingchi.mjs",
+    "agy-beeknoee": "bin/agy-beeknoee.mjs"
   },
   "files": [
     "bin/",
     "dist/",
     "scripts/",
+    "install.sh",
+    "install.ps1",
+    "install-beeknoee.sh",
+    "install-beeknoee.ps1",
     "LICENSE",
     "NOTICE",
     "README.md"

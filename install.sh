@@ -26,6 +26,31 @@ TMP_ARCHIVE=$(mktemp "${TMPDIR:-/tmp}/agy-xingchi.XXXXXX.tar.gz")
 TMP_EXTRACT=$(mktemp -d "${TMPDIR:-/tmp}/agy-xingchi.XXXXXX")
 trap 'rm -rf "$TMP_ARCHIVE" "$TMP_EXTRACT"' EXIT
 
+# Provider: --provider <xingchi|beeknoee>, else AGY_PROVIDER, else whichever API key is set.
+PROVIDER="${AGY_PROVIDER:-}"
+INSTALL_ARGS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --provider) PROVIDER="${2:-}"; shift 2 ;;
+    --provider=*) PROVIDER="${1#*=}"; shift ;;
+    *) INSTALL_ARGS+=("$1"); shift ;;
+  esac
+done
+if [ -z "$PROVIDER" ]; then
+  if [ -n "${BEEKNOEE_API_KEY:-}" ] && [ -z "${XINGCHI_API_KEY:-}" ]; then
+    PROVIDER="beeknoee"
+  else
+    PROVIDER="xingchi"
+  fi
+fi
+case "$PROVIDER" in
+  xingchi) ARGV=() ;;
+  beeknoee) ARGV=(beeknoee) ;;
+  *) echo "Error: unknown provider '$PROVIDER'. Use xingchi or beeknoee." >&2; exit 1 ;;
+esac
+ARGV+=(install)
+ARGV+=(${INSTALL_ARGS[@]+"${INSTALL_ARGS[@]}"})
+
 echo "Downloading agy-xingchi ($VERSION)..."
 curl -fsSL "$URL" -o "$TMP_ARCHIVE"
 tar -xzf "$TMP_ARCHIVE" -C "$TMP_EXTRACT"
@@ -37,8 +62,9 @@ rm -rf "$INSTALL_DIR"
 mkdir -p "$INSTALL_DIR" "$BIN_DIR"
 cp -R "$TMP_EXTRACT/." "$INSTALL_DIR/"
 tar -xzf "$TMP_ARCHIVE" -C "$INSTALL_DIR"
-chmod +x "$INSTALL_DIR/bin/agy-xingchi.mjs"
+chmod +x "$INSTALL_DIR/bin/agy-xingchi.mjs" "$INSTALL_DIR/bin/agy-beeknoee.mjs"
 ln -sf "$INSTALL_DIR/bin/agy-xingchi.mjs" "$BIN_DIR/agy-xingchi"
+ln -sf "$INSTALL_DIR/bin/agy-beeknoee.mjs" "$BIN_DIR/agy-beeknoee"
 
 export PATH="$BIN_DIR:$PATH"
-exec "$BIN_DIR/agy-xingchi" install "$@"
+exec "$BIN_DIR/agy-xingchi" "${ARGV[@]}"

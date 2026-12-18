@@ -69,15 +69,22 @@ export function createModelActions(
     'storage:sync-xingchi': (input) => manager.syncXingchi((input || {}) as { apiKey?: string; models?: string[] }),
     'storage:add-xingchi-model': (input) =>
       manager.addXingchiModel(input as Parameters<typeof manager.addXingchiModel>[0]),
+    'storage:sync-beeknoee': (input) => manager.syncBeeknoee((input || {}) as { apiKey?: string; models?: string[] }),
+    'storage:add-beeknoee-model': (input) =>
+      manager.addBeeknoeeModel(input as Parameters<typeof manager.addBeeknoeeModel>[0]),
     'storage:set-xingchi-effort': (input) => {
-      const req = (input || {}) as { effort?: string; name?: string };
+      const req = (input || {}) as { effort?: string; name?: string; provider?: string };
       const allowed = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
       if (!req.effort || !allowed.has(req.effort)) throw new Error('Invalid reasoning effort.');
       const saved = manager.store.list();
+      const targetProvider = req.provider || 'xingchi';
       let updated = 0;
       for (const model of saved) {
-        if (model.provider !== 'xingchi') continue;
-        if (req.name && model.name !== req.name && model.displayName !== req.name && model.externalModelName !== req.name) continue;
+        if (req.name) {
+          if (model.name !== req.name && model.displayName !== req.name && model.externalModelName !== req.name) continue;
+        } else if (model.provider !== targetProvider) {
+          continue;
+        }
         manager.store.save({ ...model, reasoningEffort: req.effort as never });
         updated++;
       }

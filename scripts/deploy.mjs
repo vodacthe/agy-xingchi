@@ -18,6 +18,7 @@ const HASH = /^[a-f0-9]{64}$/;
 export const REQUIRED_BUILD_FILES = [
   'logger.js',
   'xingchi.js',
+  'beeknoee.js',
   'providers.js',
   'cryptoStore.js',
   'modelStore.js',

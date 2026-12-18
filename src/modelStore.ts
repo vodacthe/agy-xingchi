@@ -207,6 +207,17 @@ export class ModelStore {
     writeJsonAtomic(this.filename, { models: prepared });
   }
 
+  replaceMatching(predicate: (entry: ModelEntry) => boolean, incoming: ModelEntry[]): void {
+    const existing = this.read();
+    const kept = existing.filter((entry) => !predicate(entry));
+    const byName = new Map(existing.map((item) => [item.name, item]));
+    const prepared = incoming.map((item) => {
+      const name = item.name?.startsWith('models/') ? item.name : `models/${item.name || ''}`;
+      return this.prepare({ ...item, name }, byName.get(name));
+    });
+    writeJsonAtomic(this.filename, { models: [...kept, ...prepared] });
+  }
+
   delete(name: string): void {
     const models = this.read().filter((model) => model.name !== name);
     for (const model of models) {
